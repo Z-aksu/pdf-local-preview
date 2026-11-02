@@ -76,10 +76,12 @@ input:focus-visible {
 }
 
 .lock-screen {
+  --desk-header-height: clamp(32px, 8dvh, 58px);
+  --desk-calendar-day-size: clamp(18px, 4dvh, 28px);
   position: fixed;
   inset: 0;
   display: grid;
-  grid-template-rows: 58px minmax(min-content, 1fr);
+  grid-template-rows: var(--desk-header-height) minmax(0, 1fr);
   width: 100vw;
   max-width: none;
   height: 100vh;
@@ -87,7 +89,7 @@ input:focus-visible {
   max-height: none;
   margin: 0;
   padding: 0;
-  overflow: auto;
+  overflow: hidden;
   color: var(--ink);
   background: radial-gradient(circle at 75% 10%, #ffffff30, transparent 42%), #d8d6cd;
   border: 0;
@@ -135,15 +137,17 @@ input:focus-visible {
 
 .desk-main {
   align-self: center;
+  min-width: 0;
+  min-height: 0;
   width: min(940px, 100%);
   margin: 0 auto;
-  padding: 52px 38px;
+  padding: clamp(8px, 4dvh, 52px) clamp(12px, 4vw, 38px);
 }
 
 .desk-paper {
   display: grid;
-  grid-template-columns: 1.15fr 1fr;
-  padding: 44px 0;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  padding: clamp(12px, 5dvh, 44px) 0;
   background: var(--paper);
   border: 1px solid #17231f29;
   box-shadow: 10px 12px 0 #17231f08, 0 16px 50px #17231f08;
@@ -153,7 +157,7 @@ input:focus-visible {
   position: relative;
   align-self: center;
   min-width: 0;
-  padding: 30px 40px 48px;
+  padding: clamp(12px, 3dvh, 30px) clamp(16px, 4vw, 40px) clamp(12px, 4dvh, 48px);
   overflow: hidden;
 }
 
@@ -170,18 +174,19 @@ input:focus-visible {
   position: relative;
   z-index: 1;
   display: block;
-  margin: 12px 0 18px;
+  margin: clamp(6px, 1.5dvh, 12px) 0 clamp(8px, 2dvh, 18px);
   padding: 0;
   color: #314237;
   background: transparent;
   border: 0;
   font-family: Georgia, 'Times New Roman', serif;
-  font-size: clamp(64px, 9vw, 108px);
+  font-size: clamp(32px, min(9vw, 20dvh), 108px);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -5px;
-  line-height: 1.2;
+  letter-spacing: -0.05em;
+  line-height: 1.1;
   text-align: left;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -197,7 +202,7 @@ input:focus-visible {
   font-size: 11px;
 }
 
-.desk-date-rule { width: 24px; border-top: 2px solid var(--accent); }
+.desk-date-rule { flex: 0 0 24px; border-top: 2px solid var(--accent); }
 
 .desk-clock-art {
   position: absolute;
@@ -215,7 +220,7 @@ input:focus-visible {
 
 .desk-calendar-card {
   min-width: 0;
-  padding: 8px 35px;
+  padding: 8px clamp(12px, 3vw, 35px);
   border-left: 1px solid var(--line);
 }
 
@@ -224,7 +229,7 @@ input:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 23px;
+  margin-bottom: clamp(6px, 2dvh, 23px);
 }
 
 .desk-card-heading strong { color: #666e5e; font-size: 12px; font-weight: 400; }
@@ -233,23 +238,23 @@ input:focus-visible {
 .desk-calendar-week,
 .desk-calendar-days {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   justify-items: center;
-  row-gap: 6px;
+  row-gap: clamp(2px, 0.6dvh, 6px);
   text-align: center;
 }
 
-.desk-calendar-week { margin-bottom: 12px; color: #a4a28f; font-size: 10px; }
-.desk-calendar-days > span { display: grid; place-items: center; width: 28px; height: 28px; color: #6e7769; font-family: Georgia, serif; font-size: 12px; font-variant-numeric: tabular-nums; }
+.desk-calendar-week { margin-bottom: clamp(4px, 1dvh, 12px); color: #a4a28f; font-size: 10px; }
+.desk-calendar-days > span { display: grid; place-items: center; width: var(--desk-calendar-day-size); height: var(--desk-calendar-day-size); color: #6e7769; font-family: Georgia, serif; font-size: 12px; font-variant-numeric: tabular-nums; }
 .desk-calendar-days > .desk-calendar-today { color: var(--paper); background: var(--accent); border-radius: 3px; box-shadow: 0 2px 5px #c94f3d20; }
-.desk-paper-foot { display: flex; align-items: center; justify-content: center; gap: 9px; margin-top: 28px; }
+.desk-paper-foot { display: flex; align-items: center; justify-content: center; gap: 9px; margin-top: clamp(8px, 3dvh, 28px); }
 .desk-paper-foot > span { width: 30px; border-top: 1px solid #17231f21; }
 .desk-paper-foot > i { width: 3px; height: 3px; background: #778071; transform: rotate(45deg); }
 
 .desk-entry-panel {
   position: fixed;
   z-index: 1;
-  top: 68px;
+  top: calc(var(--desk-header-height) + 10px);
   right: 30px;
   width: min(238px, calc(100% - 40px));
   padding: 14px;
@@ -271,14 +276,30 @@ input:focus-visible {
 
 @media (max-width: 700px) {
   .desk-header { padding: 0 22px; }
-  .desk-main { max-width: 420px; padding: 32px 24px; }
-  .desk-paper { grid-template-columns: 1fr; padding: 12px 0 25px; }
-  .desk-clock-card { padding: 28px 30px 30px; }
-  .desk-clock { margin-bottom: 13px; font-size: 86px; }
-  .desk-calendar-card { margin: 0 28px; padding: 24px 0 0; border-top: 1px solid var(--line); border-left: 0; }
-  .desk-card-heading { margin-bottom: 19px; }
-  .desk-calendar-days { row-gap: 4px; }
   .desk-entry-panel { right: 22px; }
+}
+
+@media (max-width: 700px) and (orientation: portrait) {
+  .desk-main { max-width: 420px; padding: clamp(8px, 3dvh, 32px) clamp(16px, 5vw, 24px); }
+  .desk-paper { grid-template-columns: minmax(0, 1fr); padding: clamp(8px, 1.5dvh, 12px) 0 clamp(10px, 3dvh, 25px); }
+  .desk-clock-card { padding: clamp(12px, 3dvh, 28px) clamp(20px, 7vw, 30px) clamp(12px, 3dvh, 30px); }
+  .desk-clock { margin-bottom: clamp(8px, 2dvh, 13px); font-size: clamp(40px, min(22vw, 18dvh), 86px); }
+  .desk-calendar-card { margin: 0 clamp(16px, 7vw, 28px); padding: clamp(10px, 3dvh, 24px) 0 0; border-top: 1px solid var(--line); border-left: 0; }
+  .desk-card-heading { margin-bottom: clamp(6px, 2dvh, 19px); }
+  .desk-calendar-days { row-gap: clamp(2px, 0.6dvh, 4px); }
+}
+
+@media (max-height: 480px) {
+  .lock-screen { --desk-calendar-day-size: clamp(12px, 4.5dvh, 24px); }
+  .desk-main { padding-block: 8px; }
+  .desk-paper { padding-block: 8px; }
+  .desk-clock-card { padding-block: 12px; }
+  .desk-clock { margin: 6px 0 8px; }
+  .desk-calendar-card { padding-block: 0; }
+  .desk-card-heading { margin-bottom: 6px; }
+  .desk-calendar-week { margin-bottom: 6px; }
+  .desk-calendar-days { row-gap: 2px; }
+  .desk-paper-foot { display: none; }
 }
 
 .app-shell--reading-mode {
