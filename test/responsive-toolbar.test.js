@@ -52,22 +52,22 @@ test('desktop reader toolbar compacts to the PDF viewer width when the sidebar i
   )
 })
 
-test('sidebars retain compact, readable hierarchy controls at every width', () => {
-  assert.match(styles, /\.sidebar\s*\{[^}]*container-name:\s*sidebar;[^}]*container-type:\s*inline-size/)
-  assert.match(
-    styles,
-    /@container sidebar\s*\(max-width:\s*340px\)\s*\{\s*\.sidebar-expansion-label-prefix\s*\{[^}]*display:\s*none/,
-  )
-  const groupStyles = styles.match(/\.sidebar-expansion-actions > div\s*\{([^}]*)\}/)?.[1]
-  assert.ok(groupStyles)
-  assert.match(groupStyles, /margin-left:\s*auto/)
-  assert.doesNotMatch(groupStyles, /padding:|background:|border:/)
-  assert.match(styles, /\.sidebar-expansion-actions button\s*\{[^}]*height:\s*24px/)
-  assert.match(styles, /\.sidebar-expansion-actions button:focus-visible\s*\{[^}]*outline:/)
-  assert.doesNotMatch(styles, /\.sidebar-expansion-actions button span\s*\{[^}]*display:\s*none/)
-  assert.match(appSource, /class="sidebar-expansion-actions" role="group" :aria-label=/)
-  assert.match(viewerSource, /class="toolbar-group toolbar-group--pages"/)
-  assert.doesNotMatch(styles, /\[aria-label=/)
+test('the file sidebar fits all controls above the list in a single compact row', () => {
+  const sidebar = appSource.match(/<aside\s+id="pdf-sidebar"[\s\S]*?<\/aside>/)?.[0]
+  assert.ok(sidebar)
+  assert.doesNotMatch(sidebar, /<h1|role="tablist"|class="library-meta"/)
+  const toolbar = sidebar.match(/class="sidebar-toolbar"[\s\S]*?(?=<div class="tree-panel">)/)?.[0]
+  assert.ok(toolbar)
+  assert.doesNotMatch(toolbar, /PDF document outline/)
+  assert.match(toolbar, /class="sidebar-expansion-actions" role="group" :aria-label=/)
+  assert.match(toolbar, /@click="setAllExpanded\(false\)"/)
+  assert.match(toolbar, /@click="setAllExpanded\(true\)"/)
+  assert.match(toolbar, /@click="loadTree"/)
+  assert.match(toolbar, /@click="toggleSidebarCollapsed"/)
+  assert.match(toolbar, /class="sidebar-tool-button sidebar-close-button"/)
+  assert.match(styles, /\.sidebar\s*\{[^}]*grid-template-rows:\s*auto minmax\(0, 1fr\) auto/)
+  assert.match(styles, /\.sidebar-toolbar\s*\{[^}]*--sidebar-tool-size:\s*28px;[^}]*display:\s*flex/)
+  assert.match(styles, /\.sidebar-toolbar-label\s*\{[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap/)
 })
 
 test('mobile focus mode keeps a safe touch-sized exit control', () => {

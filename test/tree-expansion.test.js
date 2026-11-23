@@ -112,25 +112,6 @@ test('file tree renders persisted collapsed paths without collapsing sibling bra
   assert.match(html, /答案\.pdf/)
 })
 
-test('outline tree mounts nested bookmarks with the current collapse command', async () => {
-  const node = {
-    id: 'chapter-1',
-    title: '第一章',
-    pageNumber: 1,
-    items: [{ id: 'section-1', title: '第一节', pageNumber: 2, items: [] }],
-  }
-
-  const expandedHtml = await renderComponent('/src/components/OutlineNode.vue', { node })
-  assert.match(expandedHtml, /第一节/)
-
-  const collapsedHtml = await renderComponent('/src/components/OutlineNode.vue', {
-    node,
-    expansionCommand: { expanded: false, sequence: 1 },
-  })
-  assert.match(collapsedHtml, /第一章/)
-  assert.doesNotMatch(collapsedHtml, /第一节/)
-})
-
 test('app renders the sidebar collapse and resize controls', async () => {
   const html = await renderComponent('/src/App.vue', {})
 
@@ -226,7 +207,9 @@ test('pdf viewer exposes the non-destructive focus mode control', async () => {
 test('Chinese reader renders localized settings, sidebar and empty states without a language control', async () => {
   const html = await renderComponent('/src/App.vue', {}, 'zh')
   assert.match(html, /aria-label="打开阅读设置"/)
-  assert.match(html, /<h1>文件目录<\/h1>/)
+  assert.match(html, /<aside id="pdf-sidebar" aria-label="文件目录"/)
+  assert.match(html, /class="sidebar-toolbar-label" title="0 份 PDF">0 份 PDF<\/span>/)
+  assert.doesNotMatch(html, /aria-label="PDF 文档目录"/)
   assert.match(html, /aria-label="收起所有层级"/)
   assert.match(html, /等待一份文档/)
   assert.match(html, /正在整理目录/)
@@ -249,12 +232,6 @@ test('Chinese document controls and accessible labels preserve file names', asyn
 
   const picker = await renderComponent('/src/components/DocumentTabPicker.vue', { tabs: [file] }, 'zh')
   assert.match(picker, /aria-label="查看 1 个已打开文档"/)
-
-  const outline = await renderComponent('/src/components/OutlineNode.vue', {
-    node: { title: 'Chapter 1', pageNumber: 1, items: [{ title: 'Section', pageNumber: 2, items: [] }] },
-  }, 'zh')
-  assert.match(outline, /aria-label="折叠 Chapter 1"/)
-  assert.match(outline, /title="跳转到第 1 页"/)
 })
 
 test('lock-screen calendar and connection states follow the configured language', async () => {

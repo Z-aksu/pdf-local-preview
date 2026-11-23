@@ -3,7 +3,6 @@ import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } f
 
 import PdfViewer from './components/PdfViewer.vue'
 import DocumentTabPicker from './components/DocumentTabPicker.vue'
-import OutlineNode from './components/OutlineNode.vue'
 import TreeNode from './components/TreeNode.vue'
 import LockScreen from './components/LockScreen.vue'
 import { createBlurLock } from './blur-lock.js'
@@ -13,7 +12,6 @@ import {
   openDocumentTab,
   refreshDocumentTabs,
 } from './tabs.js'
-import { countOutlineItems } from './outline.js'
 import {
   FAVORITES_STORAGE_KEY,
   parsePersistedFavorites,
@@ -77,10 +75,7 @@ const tabContextMenuElement = ref(null)
 const tabContextMenu = ref(null)
 const tabButtonElements = new Map()
 const viewerElements = new Map()
-const outlineByPath = ref(new Map())
-const sidebarMode = ref('files')
 const collapsedDirectoryPaths = ref(new Set())
-const outlineExpansionCommand = ref(null)
 const readingMode = ref(false)
 const focusTabSwitchEnabled = ref(false)
 const focusMode = ref(false)
@@ -185,22 +180,17 @@ function writeWorkspaceStorage(baseKey, value) {
 
 const activeFile = computed(() => openTabs.value.find((tab) => tab.path === activeTabPath.value) || null)
 const favoriteFiles = computed(() => resolveFavoriteFiles(favoritePaths.value, tree.value))
-const activeOutlineState = computed(() => outlineByPath.value.get(activeTabPath.value) || {
-  status: 'idle',
-  items: [],
-})
-const activeOutlineCount = computed(() => countOutlineItems(activeOutlineState.value.items))
+const sidebarToolbarLabel = computed(() => (
+  t(totalCount.value === 1 ? '{count} PDF' : '{count} PDFs', { count: totalCount.value })
+))
 const sidebarMaxWidth = computed(() => (
   !viewportWidth.value
     ? SIDEBAR_DEFAULT_WIDTH
     : Math.max(SIDEBAR_MIN_WIDTH, Math.floor(viewportWidth.value * 0.5))
 ))
-const canControlExpansion = computed(() => {
-  if (sidebarMode.value === 'files') {
-    return !loading.value && tree.value.some((node) => node.type === 'directory')
-  }
-  return activeOutlineState.value.items.some((item) => item.items?.length)
-})
+const canControlExpansion = computed(() => (
+  !loading.value && tree.value.some((node) => node.type === 'directory')
+))
 
 function pdfUrl(file) {
   return `/api/pdf?path=${encodeURIComponent(file.path)}`
@@ -279,10 +269,6 @@ async function loadTree() {
     tabScrollAnchors.value = new Map(
       [...initialScrollAnchors].filter(([path]) => refreshedPaths.has(path)),
     )
-    const remainingPaths = new Set(refreshed.tabs.map((tab) => tab.path))
-    outlineByPath.value = new Map(
-      [...outlineByPath.value].filter(([path]) => remainingPaths.has(path)),
-    )
 
     if (!treeInitialized.value) {
       treeInitialized.value = true
@@ -307,12 +293,6 @@ function setTabButton(path, element) {
 function setViewer(path, instance) {
   if (instance) viewerElements.set(path, instance)
   else viewerElements.delete(path)
-}
-
-function setOutlineState(path, state) {
-  const next = new Map(outlineByPath.value)
-  next.set(path, state)
-  outlineByPath.value = next
 }
 
 async function activateTab(path, focus = false) {
@@ -379,16 +359,13 @@ async function applyTabState(nextState, restoreFocus = false) {
   clearDocumentModesWhenEmpty()
   const nextScrollPositions = new Map(tabScrollPositions.value)
   const nextScrollAnchors = new Map(tabScrollAnchors.value)
-  const nextOutlines = new Map(outlineByPath.value)
   for (const path of closedPaths) {
     nextScrollPositions.delete(path)
     nextScrollAnchors.delete(path)
-    nextOutlines.delete(path)
     viewerElements.delete(path)
   }
   tabScrollPositions.value = nextScrollPositions
   tabScrollAnchors.value = nextScrollAnchors
-  outlineByPath.value = nextOutlines
   await nextTick()
 
   const activeButton = tabButtonElements.get(activeTabPath.value)
@@ -485,24 +462,9 @@ function handleGlobalPointerDown(event) {
   }
 }
 
-function selectOutline(item) {
-  if (!activeFile.value || !item.pageNumber) return
-  viewerElements.get(activeFile.value.path)?.navigateToOutline(item)
-  sidebarOpen.value = false
-}
-
 function setAllExpanded(expanded) {
   if (!canControlExpansion.value) return
-
-  if (sidebarMode.value === 'files') {
-    collapsedDirectoryPaths.value = expanded ? new Set() : collectDirectoryPaths(tree.value)
-    return
-  }
-
-  outlineExpansionCommand.value = {
-    expanded,
-    sequence: (outlineExpansionCommand.value?.sequence || 0) + 1,
-  }
+  collapsedDirectoryPaths.value = expanded ? new Set() : collectDirectoryPaths(tree.value)
 }
 
 function setFileDirectoryExpansion({ path, expanded }) {
@@ -868,6 +830,8 @@ onBeforeUnmount(() => {
         class="icon-button mobile-menu-button"
         type="button"
         :aria-label="t('Open file browser')"
+        :aria-expanded="sidebarOpen"
+        aria-controls="pdf-sidebar"
         @click="sidebarOpen = true"
       >
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" /></svg>
@@ -932,16 +896,45 @@ onBeforeUnmount(() => {
       <aside
         id="pdf-sidebar"
         class="sidebar"
+        :aria-label="t('File browser')"
         :class="{ 'sidebar--open': sidebarOpen, 'sidebar--collapsed': sidebarCollapsed }"
       >
-        <div class="sidebar-heading">
-          <div>
-            <span class="section-kicker">{{ t("LIBRARY") }}</span>
-            <h1>{{ t("File browser") }}</h1>
-          </div>
-          <div class="sidebar-heading-actions">
+        <div class="sidebar-toolbar">
+          <span class="sidebar-toolbar-label" :title="sidebarToolbarLabel">{{ sidebarToolbarLabel }}</span>
+          <div class="sidebar-toolbar-actions">
+            <div class="sidebar-expansion-actions" role="group" :aria-label="t('Expand or collapse navigation')">
+              <button
+                class="sidebar-tool-button"
+                type="button"
+                :disabled="!canControlExpansion"
+                :title="t('Collapse all')"
+                :aria-label="t('Collapse all')"
+                @click="setAllExpanded(false)"
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="m4 6 4-4 4 4M4 11l4-4 4 4M4 14h8" />
+                </svg>
+              </button>
+              <button
+                class="sidebar-tool-button"
+                type="button"
+                :disabled="!canControlExpansion"
+                :title="t('Expand all')"
+                :aria-label="t('Expand all')"
+                @click="setAllExpanded(true)"
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M4 2h8M4 5l4 4 4-4M4 10l4 4 4-4" />
+                </svg>
+              </button>
+            </div>
+            <button class="sidebar-tool-button" type="button" :title="t('Rescan directory')" :aria-label="t('Rescan directory')" @click="loadTree">
+              <svg :class="{ spinning: loading }" viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M16 7a6.5 6.5 0 1 0 .2 5.5M16 3v4h-4" />
+              </svg>
+            </button>
             <button
-              class="icon-button sidebar-collapse-button"
+              class="sidebar-tool-button sidebar-collapse-button"
               type="button"
               :title="t('Collapse file browser')"
               :aria-label="t('Collapse file browser')"
@@ -949,79 +942,21 @@ onBeforeUnmount(() => {
               aria-controls="pdf-sidebar"
               @click="toggleSidebarCollapsed"
             >
-              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 4-6 6 6 6" /></svg>
-            </button>
-            <button class="icon-button" type="button" :title="t('Rescan')" :aria-label="t('Rescan directory')" @click="loadTree">
-              <svg :class="{ spinning: loading }" viewBox="0 0 20 20" aria-hidden="true">
-                <path d="M16 7a6.5 6.5 0 1 0 .2 5.5M16 3v4h-4" />
-              </svg>
-            </button>
-          </div>
-        </div>
-
-        <div class="library-meta">
-          <span>{{ t(totalCount === 1 ? '{count} PDF' : '{count} PDFs', { count: totalCount }) }}</span>
-          <span>{{ t("Includes subfolders") }}</span>
-        </div>
-
-        <div class="sidebar-mode-switcher" role="tablist" :aria-label="t('Sidebar navigation')">
-          <button
-            class="sidebar-mode-button"
-            :class="{ 'sidebar-mode-button--active': sidebarMode === 'files' }"
-            type="button"
-            role="tab"
-            :aria-selected="sidebarMode === 'files'"
-            @click="sidebarMode = 'files'"
-          >
-            <span>{{ t("Files") }}</span>
-            <span>{{ totalCount }}</span>
-          </button>
-          <button
-            class="sidebar-mode-button"
-            :class="{ 'sidebar-mode-button--active': sidebarMode === 'outline' }"
-            type="button"
-            role="tab"
-            :aria-selected="sidebarMode === 'outline'"
-            :disabled="!activeFile"
-            @click="sidebarMode = 'outline'"
-          >
-            <span>{{ t("Outline") }}</span>
-            <span v-if="activeOutlineCount">{{ activeOutlineCount }}</span>
-          </button>
-        </div>
-
-        <div class="sidebar-expansion-actions" role="group" :aria-label="t('Expand or collapse navigation')">
-          <span>{{ t(sidebarMode === 'files' ? 'Folders' : 'Bookmarks') }}</span>
-          <div>
-            <button
-              type="button"
-              :disabled="!canControlExpansion"
-              :title="t('Collapse all')"
-              :aria-label="t('Collapse all')"
-              @click="setAllExpanded(false)"
-            >
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="m4 6 4-4 4 4M4 11l4-4 4 4M4 14h8" />
-              </svg>
-              <span>{{ t('Collapse') }}<span class="sidebar-expansion-label-prefix">{{ t(' all') }}</span></span>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4v12m9-10-4 4 4 4" /></svg>
             </button>
             <button
+              class="sidebar-tool-button sidebar-close-button"
               type="button"
-              :disabled="!canControlExpansion"
-              :title="t('Expand all')"
-              :aria-label="t('Expand all')"
-              @click="setAllExpanded(true)"
+              :title="t('Close file browser')"
+              :aria-label="t('Close file browser')"
+              @click="sidebarOpen = false"
             >
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M4 2h8M4 5l4 4 4-4M4 10l4 4 4-4" />
-              </svg>
-              <span>{{ t('Expand') }}<span class="sidebar-expansion-label-prefix">{{ t(' all') }}</span></span>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15" /></svg>
             </button>
           </div>
         </div>
 
         <div class="tree-panel">
-          <template v-if="sidebarMode === 'files'">
           <div v-if="loading" class="nav-state" aria-live="polite">
             <span class="state-spinner" />
             <span>{{ t("Scanning directory…") }}</span>
@@ -1090,39 +1025,6 @@ onBeforeUnmount(() => {
                 @select="selectFile"
                 @toggle-directory="setFileDirectoryExpansion"
                 @toggle-favorite="toggleFavorite"
-              />
-            </ul>
-          </template>
-          </template>
-
-          <template v-else>
-            <div v-if="!activeFile" class="nav-state">
-              <strong>{{ t("No PDF open") }}</strong>
-              <span>{{ t("Open a PDF from the file browser first.") }}</span>
-            </div>
-            <div v-else-if="activeOutlineState.status === 'loading' || activeOutlineState.status === 'idle'" class="nav-state" aria-live="polite">
-              <span class="state-spinner" />
-              <strong>{{ t("Loading outline") }}</strong>
-              <span>{{ t('Reading embedded PDF bookmarks…') }}</span>
-            </div>
-            <div v-else-if="activeOutlineState.status === 'error'" class="nav-state nav-state--error">
-              <strong>{{ t("Unable to load outline") }}</strong>
-              <span>{{ t("The bookmarks in this PDF could not be read.") }}</span>
-            </div>
-            <div v-else-if="activeOutlineState.items.length === 0" class="nav-state">
-              <svg class="empty-folder-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M4 5.5h16v13H4zM7 9h10M7 12h7M7 15h5" />
-              </svg>
-              <strong>{{ t("No outline available") }}</strong>
-              <span>{{ t("This PDF has no embedded bookmarks or chapter navigation.") }}</span>
-            </div>
-            <ul v-else class="outline-root" :aria-label="t('PDF document outline')">
-              <OutlineNode
-                v-for="item in activeOutlineState.items"
-                :key="item.id"
-                :node="item"
-                :expansion-command="outlineExpansionCommand"
-                @select="selectOutline"
               />
             </ul>
           </template>
@@ -1269,7 +1171,6 @@ onBeforeUnmount(() => {
                 @switch-tab="switchFocusTab"
                 @toggle-focus-mode="toggleFocusMode"
                 @scroll-change="handleTabScroll(tab.path, $event)"
-                @outline-change="setOutlineState(tab.path, $event)"
               />
             </div>
           </div>

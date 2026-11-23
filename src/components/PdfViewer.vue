@@ -4,12 +4,11 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs'
 import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 
-import { normalizeOutlineTree } from '../outline.js'
 import { createReadingPositionTracker, resolveScrollAnchor } from '../scroll-position.js'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
-const { t, language } = useI18n()
+const { t } = useI18n()
 
 const props = defineProps({
   src: {
@@ -63,7 +62,6 @@ const props = defineProps({
 })
 
 const emit = defineEmits([
-  'outline-change',
   'scroll-change',
   'toggle-reading-mode',
   'switch-tab',
@@ -296,40 +294,6 @@ async function renderPage(pageNumber) {
     }
     if (renderOperations.get(pageNumber) === operation) {
       renderOperations.delete(pageNumber)
-    }
-  }
-}
-
-async function resolveOutlineDestination(document, destination) {
-  const resolvedDestination = typeof destination === 'string'
-    ? await document.getDestination(destination)
-    : destination
-  if (!Array.isArray(resolvedDestination) || !resolvedDestination[0]) return null
-
-  try {
-    const pageIndex = await document.getPageIndex(resolvedDestination[0])
-    return { pageNumber: pageIndex + 1 }
-  } catch {
-    return null
-  }
-}
-
-async function loadOutline(document, generation) {
-  try {
-    const rawOutline = await document.getOutline()
-    if (generation !== documentGeneration || document !== pdfDocument) return
-
-    const outline = await normalizeOutlineTree(
-      rawOutline,
-      (destination) => resolveOutlineDestination(document, destination),
-      'outline',
-      language.value,
-    )
-    if (generation !== documentGeneration || document !== pdfDocument) return
-    emit('outline-change', { status: 'ready', items: outline })
-  } catch {
-    if (generation === documentGeneration && document === pdfDocument) {
-      emit('outline-change', { status: 'error', items: [] })
     }
   }
 }
@@ -783,13 +747,7 @@ function rotateClockwise() {
   invalidateVisiblePages()
 }
 
-function navigateToOutline(item) {
-  if (!props.active || !Number.isInteger(item?.pageNumber)) return
-  scrollToPage(item.pageNumber)
-}
-
 defineExpose({
-  navigateToOutline,
   getReadingPosition,
   restoreReadingPosition,
   getScrollTop: () => getReadingPosition().scrollTop,
@@ -824,7 +782,6 @@ async function destroyCurrentDocument() {
 
 async function loadDocument() {
   const generation = ++documentGeneration
-  emit('outline-change', { status: 'loading', items: [] })
   loading.value = true
   errorMessage.value = ''
   pages.value = []
@@ -849,7 +806,6 @@ async function loadDocument() {
     }
 
     pdfDocument = document
-    void loadOutline(document, generation)
     const pageMetadata = []
     for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
       const page = await document.getPage(pageNumber)
