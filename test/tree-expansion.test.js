@@ -43,7 +43,7 @@ test('document tab picker exposes its count and an accessible collapsed trigger'
   assert.match(html, /aria-label="View 16 open documents"/)
   assert.match(html, /aria-haspopup="dialog"/)
   assert.match(html, /aria-expanded="false"/)
-  assert.match(html, /aria-controls="document-tab-picker-panel"/)
+  assert.match(html, /aria-controls="document-tab-picker-v-[\w-]+"/)
   assert.doesNotMatch(html, /role="dialog"/)
 })
 
@@ -58,6 +58,25 @@ test('document tab picker can be disabled while the tab bar is hidden', async ()
   assert.ok(trigger)
   assert.match(trigger, /disabled/)
   assert.match(trigger, /aria-expanded="false"/)
+})
+
+test('edge picker explicitly labels the document-switching action in both languages', async () => {
+  const tabs = [
+    { path: '题目/文档.pdf', name: '文档.pdf' },
+    { path: '答案/文档.pdf', name: '文档.pdf' },
+  ]
+  for (const [language, label] of [['en', 'Switch document'], ['zh', '切换文档']]) {
+    const html = await renderComponent('/src/components/DocumentTabPicker.vue', {
+      tabs,
+      activePath: tabs[0].path,
+      edge: true,
+    }, language)
+    assert.match(html, /document-tab-picker--edge/)
+    assert.match(html, new RegExp(`aria-label="${label}"`))
+    assert.ok(html.includes(`>${label}</span>`))
+    assert.doesNotMatch(html, />2<\/span>/)
+    assert.doesNotMatch(html, /role="dialog"|focus-tab-switcher-button/)
+  }
 })
 
 test('file tree mounts nested folders from controlled collapsed paths', async () => {
@@ -151,7 +170,7 @@ test('pdf viewer exposes the mobile landscape reading control', async () => {
   assert.match(activeHtml, /aria-pressed="true"/)
 })
 
-test('focus tab switching restores the landscape viewer after changing documents', async () => {
+test('the edge picker appears for multiple tabs in either reading mode and preserves landscape when switching', async () => {
   const appSource = await readFile(new URL('../src/App.vue', import.meta.url), 'utf8')
   const viewerSource = await readFile(new URL('../src/components/PdfViewer.vue', import.meta.url), 'utf8')
 
@@ -161,6 +180,9 @@ test('focus tab switching restores the landscape viewer after changing documents
   assert.match(viewerSource, /if \(props\.readingMode\) void enterLandscapeReading\(\{ fit: false \}\)/)
   assert.match(appSource, /ref="readerPanelsElement" class="reader-panels"/)
   assert.match(appSource, /:fullscreen-target="readerPanelsElement"/)
+  const readerPanels = appSource.match(/<div ref="readerPanelsElement"[\s\S]*?<\/section>/)?.[0]
+  assert.ok(readerPanels)
+  assert.match(readerPanels, /<DocumentTabPicker\s+v-if="\(focusMode \|\| readingMode\) && openTabs.length > 1"\s+edge[\s\S]*?@select="switchReadingTab"/)
   assert.match(viewerSource, /prepareForTabSwitch: \(\) => leaveLandscapeReading\(\{ preserveFullscreen: true \}\)/)
   assert.match(viewerSource, /if \(document\.fullscreenElement !== fullscreenElement\)/)
 })
@@ -204,16 +226,22 @@ test('pdf viewer exposes the non-destructive focus mode control', async () => {
   assert.doesNotMatch(focusExitOpeningTag, /tabindex="-1"/)
 })
 
-test('Chinese reader renders localized settings, sidebar and empty states without a language control', async () => {
+test('reader does not render an empty settings menu', async () => {
+  for (const language of ['en', 'zh']) {
+    const html = await renderComponent('/src/App.vue', {}, language)
+    assert.doesNotMatch(html, /app-settings|pdf-reader-settings|Open reader settings|打开阅读设置/)
+  }
+})
+
+test('Chinese reader renders localized sidebar and empty states without a language control', async () => {
   const html = await renderComponent('/src/App.vue', {}, 'zh')
-  assert.match(html, /aria-label="打开阅读设置"/)
   assert.match(html, /<aside id="pdf-sidebar" aria-label="文件目录"/)
   assert.match(html, /class="sidebar-toolbar-label" title="0 份 PDF">0 份 PDF<\/span>/)
   assert.doesNotMatch(html, /aria-label="PDF 文档目录"/)
   assert.match(html, /aria-label="收起所有层级"/)
   assert.match(html, /等待一份文档/)
   assert.match(html, /正在整理目录/)
-  assert.doesNotMatch(html, /Reader settings|File browser|Ready for a document/)
+  assert.doesNotMatch(html, /File browser|Ready for a document/)
   assert.doesNotMatch(html, /<select|language-select|language-switch/)
 })
 

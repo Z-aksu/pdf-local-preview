@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  createPageMetricsIndex,
   createReadingPositionTracker,
   createScrollAnchor,
   resolveScrollAnchor,
@@ -153,4 +154,20 @@ test('restored document anchors survive the first layout and reset independently
   tracker.commit(0, portraitPages, portraitViewport)
   assert.equal(tracker.get().scrollTop, 0)
   assert.deepEqual(tracker.get().scrollAnchor, createScrollAnchor(0, portraitPages))
+})
+
+test('the reused page index finds exact starts, gaps, and the ends of a document', () => {
+  const metrics = createPageMetricsIndex([
+    { pageNumber: 1, top: 30, height: 300 },
+    { pageNumber: 2, top: 350.5, height: 600 },
+    { pageNumber: 3, top: 975, height: 200 },
+  ])
+  assert.equal(metrics.nearestPageNumber(0), 1)
+  assert.equal(metrics.nearestPageNumber(335), 1)
+  assert.equal(metrics.nearestPageNumber(345), 2)
+  assert.equal(metrics.nearestPageNumber(2000), 3)
+  const anchor = createScrollAnchor(350.5, metrics)
+  assert.deepEqual(anchor, { pageNumber: 2, offsetRatio: 0 })
+  assert.equal(resolveScrollAnchor(anchor, metrics), 350.5)
+  assert.equal(createScrollAnchor(345, metrics).pageNumber, 1)
 })

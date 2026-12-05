@@ -33,13 +33,13 @@ test('Chinese messages preserve every interpolation parameter', () => {
 test('Vue language state is reactive and isolated between reader instances', () => {
   const english = createI18n()
   const chinese = createI18n('zh')
-  assert.equal(english.t('Reader settings'), 'Reader settings')
-  assert.equal(chinese.t('Reader settings'), '阅读设置')
+  assert.equal(english.t('Switch document'), 'Switch document')
+  assert.equal(chinese.t('Switch document'), '切换文档')
   assert.equal(chinese.locale.value, 'zh-CN')
   english.language.value = 'zh'
   chinese.language.value = 'en'
-  assert.equal(english.t('Reader settings'), '阅读设置')
-  assert.equal(chinese.t('Reader settings'), 'Reader settings')
+  assert.equal(english.t('Switch document'), '切换文档')
+  assert.equal(chinese.t('Switch document'), 'Switch document')
   assert.equal(chinese.locale.value, 'en-US')
   assert.throws(() => createI18n('fr'), /Supported languages.*en.*zh/)
 })

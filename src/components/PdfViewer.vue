@@ -1,14 +1,12 @@
 <script setup>
 import { useI18n } from '../i18n.js'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs'
 import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 
-import { createReadingPositionTracker, resolveScrollAnchor } from '../scroll-position.js'
+import { calculateCanvasPixelRatio, calculateFittedPageWidth, calculateReadingProgress } from '../pdf-layout.js'
+import { createPageMetricsIndex, createReadingPositionTracker } from '../scroll-position.js'
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
-
-const { t } = useI18n()
+const { t, language } = useI18n()
 
 const props = defineProps({
   src: {
@@ -31,18 +29,6 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
-  focusTabSwitchEnabled: {
-    type: Boolean,
-    default: false,
-  },
-  tabItems: {
-    type: Array,
-    default: () => [],
-  },
-  activeTabPath: {
-    type: String,
-    default: '',
-  },
   focusMode: {
     type: Boolean,
     default: false,
@@ -64,31 +50,40 @@ const props = defineProps({
 const emit = defineEmits([
   'scroll-change',
   'toggle-reading-mode',
-  'switch-tab',
   'toggle-focus-mode',
 ])
 
 const viewerElement = ref(null)
 const viewportElement = ref(null)
+const pagesElement = ref(null)
 const pages = ref([])
 const loading = ref(true)
 const errorMessage = ref('')
 const currentPage = ref(1)
 const zoom = ref(1)
 const rotation = ref(0)
-const viewportWidth = ref(1000)
+const fittedPageWidth = ref(960)
 const landscapeReading = ref(false)
 const nativeFullscreen = ref(false)
 
 const totalPages = computed(() => pages.value.length)
 const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`)
 const readingModeActive = computed(() => props.readingMode || landscapeReading.value)
+const readingProgress = ref(0)
+const showReadingProgress = computed(() => (
+  props.active && (props.focusMode || readingModeActive.value)
+  && !loading.value && !errorMessage.value && totalPages.value > 0
+))
 
 const pageElements = new Map()
 const canvasElements = new Map()
 const renderTasks = new Map()
 const renderOperations = new Map()
 const nearPages = new Set()
+let measuredContent = null
+let measuredLayoutKey = ''
+const emptyPageMetrics = createPageMetricsIndex([])
+let pageMetrics = emptyPageMetrics
 
 let loadingTask = null
 let pdfDocument = null
@@ -96,8 +91,7 @@ let intersectionObserver = null
 let resizeObserver = null
 let documentGeneration = 0
 let scrollFrame = 0
-let restoreFrame = 0
-let restoreTimer = 0
+let requestedPage = null
 let resizeRenderTimer = 0
 let scrollEmitTimer = 0
 let pendingScrollTop = null
@@ -129,17 +123,20 @@ function getViewportSize() {
   return container ? { width: container.clientWidth, height: container.clientHeight } : null
 }
 
-function resolveScrollTop(scrollAnchor, fallbackScrollTop) {
-  return resolveScrollAnchor(scrollAnchor, getPageMetrics(), fallbackScrollTop)
-}
-
 function getPageMetrics() {
   const container = viewportElement.value
-  if (!container) return []
+  const content = pagesElement.value
+  if (!container || !content || !props.active) return emptyPageMetrics
+
+  const layoutKey = [container.clientWidth, container.clientHeight, content.offsetHeight, window.innerWidth,
+    fittedPageWidth.value, zoom.value, rotation.value, landscapeReading.value, props.focusMode].join(':')
+  if (content === measuredContent && layoutKey === measuredLayoutKey) return pageMetrics
 
   const containerRect = container.getBoundingClientRect()
   const scrollTop = container.scrollTop
-  return [...pageElements.entries()].map(([pageNumber, element]) => {
+  measuredContent = content
+  measuredLayoutKey = layoutKey
+  pageMetrics = createPageMetricsIndex([...pageElements.entries()].map(([pageNumber, element]) => {
     const rect = element.getBoundingClientRect()
     return {
       pageNumber,
@@ -148,12 +145,13 @@ function getPageMetrics() {
       top: rect.top - containerRect.top + scrollTop,
       height: Math.max(1, rect.height),
     }
-  })
+  }))
+  return pageMetrics
 }
 
 function getReadingPosition() {
   const container = viewportElement.value
-  if (!container || restoringScroll) return readingPosition.get()
+  if (!container || !props.active || restoringScroll) return readingPosition.get()
   return readingPosition.capture(container.scrollTop, getPageMetrics(), getViewportSize())
 }
 
@@ -163,17 +161,27 @@ function restoreReadingPosition() {
 
   const wasRestoring = restoringScroll
   restoringScroll = true
-  container.scrollTop = readingPosition.resolve(getPageMetrics())
-  readingPosition.commit(container.scrollTop, getPageMetrics(), getViewportSize())
+  const metrics = getPageMetrics()
+  container.scrollTop = readingPosition.resolve(metrics)
+  readingPosition.commit(container.scrollTop, metrics, getViewportSize())
   restoringScroll = wasRestoring
+}
+
+function measureFittedPageWidth(container) {
+  const width = container?.clientWidth
+  if (!width) return 0
+
+  const style = getComputedStyle(container)
+  const sidePadding = Number.parseFloat(style.getPropertyValue('--pdf-page-side-padding'))
+  const borderWidth = Number.parseFloat(style.getPropertyValue('--pdf-page-border-width'))
+  return calculateFittedPageWidth(width, sidePadding, borderWidth)
 }
 
 function getDisplayDimensions(page) {
   const rotated = rotation.value % 180 !== 0
   const sourceWidth = rotated ? page.height : page.width
   const sourceHeight = rotated ? page.width : page.height
-  const availableWidth = Math.max(240, viewportWidth.value - 72)
-  const width = Math.min(960, availableWidth) * zoom.value
+  const width = fittedPageWidth.value * zoom.value
   return {
     width,
     height: width * (sourceHeight / sourceWidth),
@@ -221,6 +229,7 @@ async function renderPage(pageNumber) {
   const generation = documentGeneration
   const operation = Symbol(`render-page-${pageNumber}`)
   let activeRenderTask = null
+  let renderCanvas = null
   if (!props.active || !pageState || !canvas || !activeDocument) return
 
   const dimensions = getDisplayDimensions(pageState)
@@ -246,14 +255,15 @@ async function renderPage(pageNumber) {
     const currentRenderKey = [Math.round(currentDimensions.width), rotation.value, window.devicePixelRatio].join(':')
     if (currentRenderKey !== renderKey) return
 
-    const baseViewport = page.getViewport({ scale: 1, rotation: rotation.value })
+    const pageRotation = (page.rotate + rotation.value) % 360
+    const baseViewport = page.getViewport({ scale: 1, rotation: pageRotation })
     const cssScale = dimensions.width / baseViewport.width
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2)
-    const renderViewport = page.getViewport({ scale: cssScale * pixelRatio, rotation: rotation.value })
+    const pixelRatio = calculateCanvasPixelRatio(dimensions.width, dimensions.height, window.devicePixelRatio)
+    const renderViewport = page.getViewport({ scale: cssScale * pixelRatio, rotation: pageRotation })
 
-    const renderCanvas = document.createElement('canvas')
-    renderCanvas.width = Math.floor(renderViewport.width)
-    renderCanvas.height = Math.floor(renderViewport.height)
+    renderCanvas = document.createElement('canvas')
+    renderCanvas.width = Math.max(1, Math.floor(renderViewport.width))
+    renderCanvas.height = Math.max(1, Math.floor(renderViewport.height))
 
     const context = renderCanvas.getContext('2d', { alpha: false })
     activeRenderTask = page.render({ canvasContext: context, viewport: renderViewport })
@@ -289,6 +299,10 @@ async function renderPage(pageNumber) {
       pageState.error = t('Unable to render this page.')
     }
   } finally {
+    if (renderCanvas) {
+      renderCanvas.width = 0
+      renderCanvas.height = 0
+    }
     if (renderTasks.get(pageNumber) === activeRenderTask) {
       renderTasks.delete(pageNumber)
     }
@@ -298,25 +312,19 @@ async function renderPage(pageNumber) {
   }
 }
 
-function createIntersectionObserver({ preserveRenderedPages = false } = {}) {
+function createIntersectionObserver() {
   intersectionObserver?.disconnect()
   if (!viewportElement.value) return
 
-  const initialObservedPages = preserveRenderedPages
-    ? new Set(pageElements.keys())
-    : new Set()
-
-  intersectionObserver = new IntersectionObserver((entries) => {
-    if (!props.active) return
+  const observer = new IntersectionObserver((entries) => {
+    if (!props.active || intersectionObserver !== observer) return
     for (const entry of entries) {
       const pageNumber = Number(entry.target.dataset.pageNumber)
-      const wasInitiallyObserved = initialObservedPages.delete(pageNumber)
       if (entry.isIntersecting) {
         nearPages.add(pageNumber)
         renderPage(pageNumber)
-      } else {
-        nearPages.delete(pageNumber)
-        if (!wasInitiallyObserved) clearPage(pageNumber)
+      } else if (nearPages.delete(pageNumber) || canvasElements.get(pageNumber)?.width) {
+        clearPage(pageNumber)
       }
     }
   }, {
@@ -325,14 +333,17 @@ function createIntersectionObserver({ preserveRenderedPages = false } = {}) {
     threshold: 0.01,
   })
 
+  intersectionObserver = observer
   for (const element of pageElements.values()) {
-    intersectionObserver.observe(element)
+    observer.observe(element)
   }
 }
 
 function setPageElement(pageNumber, element) {
   const previous = pageElements.get(pageNumber)
-  if (previous && previous !== element) {
+  if (previous === element) return
+  measuredContent = null
+  if (previous) {
     intersectionObserver?.unobserve(previous)
   }
 
@@ -355,23 +366,18 @@ function updateCurrentPage() {
   const container = viewportElement.value
   if (!container || pages.value.length === 0) return
 
-  const targetY = container.getBoundingClientRect().top + 92
-  let nearestPage = 1
-  let nearestDistance = Number.POSITIVE_INFINITY
-
-  for (const [pageNumber, element] of pageElements) {
-    const rect = element.getBoundingClientRect()
-    if (rect.top <= targetY && rect.bottom >= targetY) {
-      nearestPage = pageNumber
-      break
-    }
-    const distance = Math.min(Math.abs(rect.top - targetY), Math.abs(rect.bottom - targetY))
-    if (distance < nearestDistance) {
-      nearestDistance = distance
-      nearestPage = pageNumber
-    }
+  const scrollTop = container.scrollTop
+  // At the end of a document, several short pages can share the same clamped
+  // scroll offset. Keep the explicit selection until the reader scrolls away.
+  if (requestedPage?.scrollTop === scrollTop) {
+    currentPage.value = requestedPage.pageNumber
+  } else {
+    requestedPage = null
+    const atBottom = scrollTop > 0 && container.scrollHeight - container.clientHeight - scrollTop <= 1
+    currentPage.value = atBottom
+      ? totalPages.value
+      : getPageMetrics().nearestPageNumber(scrollTop + Math.min(92, container.clientHeight / 2))
   }
-  currentPage.value = nearestPage
   emitScrollPosition()
 }
 
@@ -379,8 +385,8 @@ function emitScrollPosition(immediate = false) {
   const position = getReadingPosition()
   position.scrollTop = Math.max(0, position.scrollTop)
   pendingScrollTop = position
-  const positionKey = JSON.stringify(position)
   if (immediate) {
+    const positionKey = JSON.stringify(position)
     if (scrollEmitTimer) clearTimeout(scrollEmitTimer)
     scrollEmitTimer = 0
     if (positionKey !== lastEmittedScrollTop) {
@@ -394,10 +400,7 @@ function emitScrollPosition(immediate = false) {
   if (scrollEmitTimer) return
   scrollEmitTimer = window.setTimeout(() => {
     scrollEmitTimer = 0
-    if (pendingScrollTop === null) {
-      pendingScrollTop = null
-      return
-    }
+    if (pendingScrollTop === null) return
     const pendingKey = JSON.stringify(pendingScrollTop)
     if (pendingKey === lastEmittedScrollTop) {
       pendingScrollTop = null
@@ -411,16 +414,9 @@ function emitScrollPosition(immediate = false) {
 
 function handleScroll() {
   if (restoringScroll) return
-  getReadingPosition()
   if (!scrollFrame) {
     scrollFrame = requestAnimationFrame(updateCurrentPage)
   }
-}
-
-function releaseRenderedPages() {
-  for (const pageNumber of [...renderTasks.keys()]) cancelRender(pageNumber)
-  nearPages.clear()
-  for (const page of pages.value) clearPage(page.number)
 }
 
 function pauseViewer() {
@@ -429,79 +425,59 @@ function pauseViewer() {
     cancelAnimationFrame(scrollFrame)
     scrollFrame = 0
   }
-  if (restoreFrame) {
-    cancelAnimationFrame(restoreFrame)
-    restoreFrame = 0
-  }
-  if (restoreTimer) {
-    clearTimeout(restoreTimer)
-    restoreTimer = 0
-  }
   if (resizeRenderTimer) {
     clearTimeout(resizeRenderTimer)
     resizeRenderTimer = 0
   }
   restoringScroll = false
   intersectionObserver?.disconnect()
+  intersectionObserver = null
   resizeObserver?.disconnect()
-  for (const pageNumber of [...renderTasks.keys()]) cancelRender(pageNumber)
+  for (const pageNumber of renderOperations.keys()) cancelRender(pageNumber)
   nearPages.clear()
 }
 
 async function resumeViewer() {
   await nextTick()
   const container = viewportElement.value
-  if (!props.active || !container) return
+  if (!props.active || !container || !pages.value.length) return
 
-  const { scrollAnchor: restoreAnchor, scrollTop: fallbackScrollTop } = readingPosition.get()
-  const applyRestoredPosition = () => {
-    if (!props.active || !viewportElement.value) return
-    viewportElement.value.scrollTop = resolveScrollTop(restoreAnchor, fallbackScrollTop)
-    readingPosition.commit(viewportElement.value.scrollTop, getPageMetrics(), getViewportSize())
+  const width = measureFittedPageWidth(container)
+  if (width && width !== fittedPageWidth.value) {
+    fittedPageWidth.value = width
+    await nextTick()
   }
+  if (!props.active || !pagesElement.value) return
 
-  restoringScroll = true
-  const width = container.clientWidth
-  if (width && width !== viewportWidth.value) {
-    viewportWidth.value = width
-    if (!props.suppressResizeRender) invalidateVisiblePages(false)
-  }
-
-  applyRestoredPosition()
+  restoreReadingPosition()
   resizeObserver?.observe(container)
-  createIntersectionObserver({ preserveRenderedPages: true })
-  if (restoreFrame) cancelAnimationFrame(restoreFrame)
-  restoreFrame = requestAnimationFrame(() => {
-    restoreFrame = 0
-    applyRestoredPosition()
-    restoreTimer = window.setTimeout(() => {
-      restoreTimer = 0
-      if (!props.active || !viewportElement.value) return
-      applyRestoredPosition()
-      restoringScroll = false
-      updateCurrentPage()
-    }, 240)
-  })
+  createIntersectionObserver()
+  updateCurrentPage()
 }
 
-function scrollToPage(pageNumber, smooth = true) {
+function scrollToPage(pageNumber) {
   const numericPage = Number(pageNumber)
   const integerPage = Number.isFinite(numericPage) ? Math.trunc(numericPage) : 1
   const safePage = Math.min(Math.max(integerPage || 1, 1), totalPages.value || 1)
-  currentPage.value = safePage
-  pageElements.get(safePage)?.scrollIntoView({
-    behavior: smooth ? 'smooth' : 'auto',
-    block: 'start',
-  })
   const container = viewportElement.value
-  if (container) {
-    readingPosition.capture(container.scrollTop, getPageMetrics(), getViewportSize(), true)
-  }
+  const metrics = getPageMetrics()
+  const page = metrics.byNumber.get(safePage)
+  if (!container || !page) return
+
+  const topPadding = Number.parseFloat(getComputedStyle(container).scrollPaddingTop) || 0
+  container.scrollTop = page.top - topPadding
+  requestedPage = { pageNumber: safePage, scrollTop: container.scrollTop }
+  currentPage.value = safePage
+  readingPosition.capture(container.scrollTop, metrics, getViewportSize(), true)
+  emitScrollPosition()
 }
 
 function handlePageInput(event) {
-  scrollToPage(event.target.value)
-  event.target.value = currentPage.value
+  const input = event.currentTarget
+  // A number input can emit change again on blur after committing with Enter.
+  // Do not jump back to the top of a page the reader has since scrolled into.
+  if (input.valueAsNumber !== currentPage.value) scrollToPage(input.value)
+  input.value = currentPage.value
 }
 
 function invalidateVisiblePages(alignCurrentPage = true) {
@@ -512,7 +488,7 @@ function invalidateVisiblePages(alignCurrentPage = true) {
   }
   nextTick(() => {
     for (const pageNumber of nearPages) renderPage(pageNumber)
-    if (alignCurrentPage) scrollToPage(currentPage.value, false)
+    if (alignCurrentPage) scrollToPage(currentPage.value)
   })
 }
 
@@ -520,10 +496,10 @@ function syncViewportWidthPreservingPosition() {
   const container = viewportElement.value
   if (!container) return
 
-  const width = container.clientWidth
+  const width = measureFittedPageWidth(container)
   getReadingPosition()
-  if (width && width !== viewportWidth.value) {
-    viewportWidth.value = width
+  if (width && width !== fittedPageWidth.value) {
+    fittedPageWidth.value = width
     invalidateVisiblePages(false)
   }
   nextTick(restoreReadingPosition)
@@ -756,27 +732,19 @@ defineExpose({
 })
 
 async function destroyCurrentDocument() {
-  const activePageNumbers = new Set([...renderOperations.keys(), ...renderTasks.keys()])
-  for (const pageNumber of activePageNumbers) cancelRender(pageNumber)
+  for (const pageNumber of renderOperations.keys()) cancelRender(pageNumber)
   nearPages.clear()
   intersectionObserver?.disconnect()
+  intersectionObserver = null
 
-  if (loadingTask) {
-    try {
-      await loadingTask.destroy()
-    } catch {
-      // A superseded loading task may already be closed.
-    }
-    loadingTask = null
-  }
-
-  if (pdfDocument) {
-    try {
-      await pdfDocument.destroy()
-    } catch {
-      // PDF.js can reject destruction while its worker is already closing.
-    }
-    pdfDocument = null
+  // The loading task owns the document and worker, even after it resolves.
+  const task = loadingTask
+  loadingTask = null
+  pdfDocument = null
+  try {
+    await task?.destroy()
+  } catch {
+    // The worker may already be closed.
   }
 }
 
@@ -786,6 +754,7 @@ async function loadDocument() {
   errorMessage.value = ''
   pages.value = []
   currentPage.value = 1
+  requestedPage = null
   zoom.value = 1
   rotation.value = 0
   readingPosition.reset({
@@ -797,6 +766,9 @@ async function loadDocument() {
   if (!props.src || generation !== documentGeneration) return
 
   try {
+    const pdfjsLib = await import('pdfjs-dist/legacy/build/pdf.mjs')
+    if (generation !== documentGeneration) return
+    pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
     const task = pdfjsLib.getDocument({ url: props.src })
     loadingTask = task
     const document = await task.promise
@@ -807,18 +779,23 @@ async function loadDocument() {
 
     pdfDocument = document
     const pageMetadata = []
-    for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
-      const page = await document.getPage(pageNumber)
+    // Batch page metadata requests without putting the whole document in flight.
+    const batchSize = 16
+    for (let start = 1; start <= document.numPages; start += batchSize) {
+      const count = Math.min(batchSize, document.numPages - start + 1)
+      const batch = await Promise.all(Array.from({ length: count }, (_, offset) => document.getPage(start + offset)))
       if (generation !== documentGeneration) return
-      const viewport = page.getViewport({ scale: 1 })
-      pageMetadata.push({
-        number: pageNumber,
-        width: viewport.width,
-        height: viewport.height,
-        status: 'idle',
-        error: '',
-        renderedKey: '',
-      })
+      for (const [offset, page] of batch.entries()) {
+        const viewport = page.getViewport({ scale: 1 })
+        pageMetadata.push({
+          number: start + offset,
+          width: viewport.width,
+          height: viewport.height,
+          status: 'idle',
+          error: '',
+          renderedKey: '',
+        })
+      }
     }
 
     pages.value = pageMetadata
@@ -843,9 +820,8 @@ onMounted(() => {
   window.addEventListener('pageshow', handlePageLifecycleResume)
   document.addEventListener('visibilitychange', handleVisibilityChange)
   window.addEventListener('keydown', handleLandscapeKeydown)
-  viewportWidth.value = viewportElement.value?.clientWidth || 1000
+  fittedPageWidth.value = measureFittedPageWidth(viewportElement.value) || fittedPageWidth.value
   if (props.readingMode && props.active) setLandscapeReading(true)
-  if (props.active) createIntersectionObserver()
   resizeObserver = new ResizeObserver((entries) => {
     if (!props.active || props.suppressResizeRender) {
       return
@@ -867,8 +843,6 @@ onBeforeUnmount(async () => {
     && document.fullscreenElement === fullscreenElement
   documentGeneration += 1
   if (scrollFrame) cancelAnimationFrame(scrollFrame)
-  if (restoreFrame) cancelAnimationFrame(restoreFrame)
-  if (restoreTimer) clearTimeout(restoreTimer)
   if (resizeRenderTimer) clearTimeout(resizeRenderTimer)
   resizeRenderTimer = 0
   if (scrollEmitTimer) clearTimeout(scrollEmitTimer)
@@ -894,6 +868,35 @@ onBeforeUnmount(async () => {
   }
   await destroyCurrentDocument()
 })
+
+// The indicator observes the actual viewport, independently of the saved page anchor.
+watch(showReadingProgress, (visible, _previous, onCleanup) => {
+  if (!visible) return
+  const viewport = viewportElement.value
+  const content = pagesElement.value
+  if (!viewport || !content) return
+
+  let frame = 0
+  function updateProgress() {
+    frame = 0
+    readingProgress.value = calculateReadingProgress(viewport)
+  }
+  function scheduleProgressUpdate() {
+    if (!frame) frame = requestAnimationFrame(updateProgress)
+  }
+
+  const observer = new ResizeObserver(scheduleProgressUpdate)
+  observer.observe(viewport)
+  observer.observe(content)
+  viewport.addEventListener('scroll', scheduleProgressUpdate, { passive: true })
+  updateProgress()
+
+  onCleanup(() => {
+    viewport.removeEventListener('scroll', scheduleProgressUpdate)
+    observer.disconnect()
+    if (frame) cancelAnimationFrame(frame)
+  })
+}, { flush: 'post' })
 
 watch(() => props.src, loadDocument, { immediate: true })
 watch(() => props.active, (active) => {
@@ -945,7 +948,7 @@ watch(() => props.suppressResizeRender, (suppress, wasSuppressed) => {
         </button>
         <label class="page-control">
           <span class="sr-only">{{ t("Current page") }}</span>
-          <input :value="currentPage" type="number" min="1" step="1" :max="totalPages || 1" @change="handlePageInput" />
+          <input :value="currentPage" type="number" min="1" step="1" :max="totalPages || 1" @change="handlePageInput" @keydown.enter.prevent="handlePageInput" />
           <span>/ {{ totalPages || '—' }}</span>
         </label>
         <button class="toolbar-button" type="button" :title="t('Next page')" :disabled="currentPage >= totalPages" @click="scrollToPage(currentPage + 1)">
@@ -1005,29 +1008,10 @@ watch(() => props.suppressResizeRender, (suppress, wasSuppressed) => {
       </div>
     </header>
 
-    <nav
-      v-if="focusTabSwitchEnabled && focusMode && active && tabItems.length"
-      class="focus-tab-switcher"
-      :aria-label="t('Quick tab switching in focus mode')"
-    >
-      <button
-        v-for="(tab, index) in tabItems"
-        :key="tab.path"
-        class="focus-tab-switcher-button"
-        :class="{ 'focus-tab-switcher-button--active': tab.path === activeTabPath }"
-        type="button"
-        :aria-label="t('Switch to tab {number}: {name}', { number: index + 1, name: tab.name })"
-        :aria-current="tab.path === activeTabPath ? 'page' : undefined"
-        :title="tab.name"
-        @click="emit('switch-tab', tab.path)"
-      >
-        {{ index + 1 }}
-      </button>
-    </nav>
-
     <div
       ref="viewportElement"
       class="pdf-viewport"
+      :class="{ 'pdf-viewport--fitted': zoom <= 1 }"
       @scroll.passive="handleScroll"
     >
       <div v-if="loading" class="reader-status" aria-live="polite">
@@ -1043,10 +1027,11 @@ watch(() => props.suppressResizeRender, (suppress, wasSuppressed) => {
         <button class="text-button" type="button" @click="loadDocument">{{ t("Reload") }}</button>
       </div>
 
-      <div v-else class="pdf-pages">
+      <div v-else ref="pagesElement" class="pdf-pages">
         <article
           v-for="page in pages"
           :key="page.number"
+          v-memo="[page, page.status, page.error, page.number === currentPage, fittedPageWidth, zoom, rotation, language]"
           :ref="(element) => setPageElement(page.number, element)"
           class="pdf-page"
           :class="{ 'pdf-page--active': page.number === currentPage }"
@@ -1054,7 +1039,7 @@ watch(() => props.suppressResizeRender, (suppress, wasSuppressed) => {
           :style="pageStyle(page)"
           :aria-label="t('Page {number}', { number: page.number })"
         >
-          <canvas :ref="(element) => setCanvasElement(page.number, element)" />
+          <canvas :ref="(element) => setCanvasElement(page.number, element)" width="0" height="0" />
           <div v-if="page.status === 'loading' || page.status === 'idle'" class="page-loading">
             <span class="page-loading-number">{{ page.number }}</span>
             <span class="state-spinner" />
@@ -1063,6 +1048,16 @@ watch(() => props.suppressResizeRender, (suppress, wasSuppressed) => {
           <span class="page-number">{{ page.number }}</span>
         </article>
       </div>
+    </div>
+
+    <div
+      v-if="showReadingProgress"
+      class="reading-progress"
+      role="progressbar"
+      :aria-label="t('Reading progress')"
+      :aria-valuenow="Math.round(readingProgress * 100)"
+    >
+      <div class="reading-progress-fill" :style="{ transform: `scaleX(${readingProgress})` }" />
     </div>
 
     <button

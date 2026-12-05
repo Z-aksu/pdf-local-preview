@@ -1,9 +1,22 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
+import { calculateCanvasPixelRatio, calculateFittedPageWidth } from '../src/pdf-layout.js'
 
 const appSource = await readFile(new URL('../src/App.vue', import.meta.url), 'utf8')
 const viewerSource = await readFile(new URL('../src/components/PdfViewer.vue', import.meta.url), 'utf8')
+
+test('fit width budgets for both page borders and the responsive side padding', () => {
+  assert.equal(calculateFittedPageWidth(815, 36, 1), 741)
+  assert.equal(calculateFittedPageWidth(760, 18, 1), 722)
+  assert.equal(calculateFittedPageWidth(320, 18, 1), 282)
+})
+
+test('fit width stays positive in a tight reader and caps large pages', () => {
+  assert.equal(calculateFittedPageWidth(200, 36, 1), 126)
+  assert.equal(calculateFittedPageWidth(40, 36, 1), 1)
+  assert.equal(calculateFittedPageWidth(1200, 36, 1), 960)
+})
 
 function sourceBetween(source, start, end) {
   const startIndex = source.indexOf(start)
@@ -37,7 +50,7 @@ test('focus mode uses the same position-preserving resize debounce as normal rea
     'if (props.active && viewportElement.value)',
   )
 
-  assert.doesNotMatch(resizeObserverSource, /props\.focusMode|viewportWidth\.value =|invalidateVisiblePages/)
+  assert.doesNotMatch(resizeObserverSource, /props\.focusMode|fittedPageWidth\.value =|invalidateVisiblePages/)
   assert.match(resizeObserverSource, /scheduleResizeRender\(\)/)
 })
 
@@ -61,7 +74,7 @@ test('resize commits capture the old anchor and restore it after updating page d
   )
 
   const captureIndex = syncSource.indexOf('getReadingPosition()')
-  const widthIndex = syncSource.indexOf('viewportWidth.value = width')
+  const widthIndex = syncSource.indexOf('fittedPageWidth.value = width')
   assert.ok(captureIndex >= 0, 'resize commit must capture a page-relative anchor')
   assert.ok(widthIndex > captureIndex, 'the anchor must be captured before page dimensions change')
   assert.match(syncSource, /invalidateVisiblePages\(false\)/)
@@ -76,4 +89,12 @@ test('resize commits capture the old anchor and restore it after updating page d
     suppressionWatcherSource,
     /nextTick\(syncViewportWidthPreservingPosition\)/,
   )
+})
+
+test('canvas scaling preserves normal DPR while limiting both total pixels and each side', () => {
+  assert.equal(calculateCanvasPixelRatio(800, 1000, 1.5), 1.5)
+  assert.equal(calculateCanvasPixelRatio(800, 1000, 3), 2)
+  const ratio = calculateCanvasPixelRatio(2400, 4800, 2)
+  assert.ok(Math.floor(2400 * ratio) * Math.floor(4800 * ratio) <= 8_388_608)
+  assert.ok(calculateCanvasPixelRatio(960, 19_200, 2) * 19_200 <= 8192)
 })

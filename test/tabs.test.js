@@ -4,6 +4,7 @@ import test from 'node:test'
 import {
   closeDocumentTab,
   closeDocumentTabs,
+  moveDocumentTab,
   openDocumentTab,
   refreshDocumentTabs,
 } from '../src/tabs.js'
@@ -27,6 +28,26 @@ test('openDocumentTab opens once and refreshes an existing tab in place', () => 
 
   const renamedAnswer = { ...answer, name: '参考答案.pdf' }
   assert.deepEqual(openDocumentTab(opened, renamedAnswer), [question, renamedAnswer])
+})
+
+test('moveDocumentTab inserts on either side without changing the original order', () => {
+  const tabs = [question, answer, notes]
+
+  assert.deepEqual(moveDocumentTab(tabs, question.path, notes.path, 'after'), [answer, notes, question])
+  assert.deepEqual(moveDocumentTab(tabs, notes.path, question.path, 'before'), [notes, question, answer])
+  assert.deepEqual(moveDocumentTab(tabs, question.path, notes.path, 'before'), [answer, question, notes])
+  assert.deepEqual(moveDocumentTab(tabs, notes.path, question.path, 'after'), [question, notes, answer])
+  assert.deepEqual(tabs, [question, answer, notes])
+})
+
+test('moveDocumentTab keeps the array for drops that do not change the order', () => {
+  const tabs = [question, answer, notes]
+
+  assert.equal(moveDocumentTab(tabs, answer.path, notes.path, 'before'), tabs)
+  assert.equal(moveDocumentTab(tabs, answer.path, question.path, 'after'), tabs)
+  assert.equal(moveDocumentTab(tabs, answer.path, answer.path, 'before'), tabs)
+  assert.equal(moveDocumentTab(tabs, answer.path, 'missing.pdf', 'before'), tabs)
+  assert.equal(moveDocumentTab(tabs, 'missing.pdf', answer.path, 'after'), tabs)
 })
 
 test('closeDocumentTab selects the right neighbor before the left neighbor', () => {

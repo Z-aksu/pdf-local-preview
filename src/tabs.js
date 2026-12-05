@@ -18,6 +18,23 @@ export function openDocumentTab(tabs, file) {
   return refreshedTabs
 }
 
+export function moveDocumentTab(tabs, path, targetPath, side) {
+  if (path === targetPath || (side !== 'before' && side !== 'after')) return tabs
+
+  const sourceIndex = tabs.findIndex((tab) => tab.path === path)
+  const targetIndex = tabs.findIndex((tab) => tab.path === targetPath)
+  if (sourceIndex === -1 || targetIndex === -1) return tabs
+
+  const insertionIndex = targetIndex + (side === 'after' ? 1 : 0)
+  const destinationIndex = insertionIndex - (sourceIndex < insertionIndex ? 1 : 0)
+  if (destinationIndex === sourceIndex) return tabs
+
+  const reorderedTabs = [...tabs]
+  const [movedTab] = reorderedTabs.splice(sourceIndex, 1)
+  reorderedTabs.splice(destinationIndex, 0, movedTab)
+  return reorderedTabs
+}
+
 export function closeDocumentTab(tabs, path, activePath) {
   const closingIndex = tabs.findIndex((tab) => tab.path === path)
   if (closingIndex === -1) return { tabs, activePath }

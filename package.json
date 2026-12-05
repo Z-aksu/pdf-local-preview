@@ -17,13 +17,16 @@
     "test": "node --test",
     "start": "node ./bin/pdf-view.js",
     "start:lan": "node ./bin/pdf-view.js --lan",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "test:ui": "npm run build && playwright test",
+    "test:package": "npm run build && node e2e/check-package.js"
   },
   "dependencies": {
     "express": "^5.1.0",
     "open": "^10.1.0"
   },
   "devDependencies": {
+    "@playwright/test": "1.61.1",
     "@vitejs/plugin-vue": "^5.2.1",
     "pdfjs-dist": "^4.10.38",
     "vite": "^6.1.0",

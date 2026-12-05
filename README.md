@@ -54,35 +54,46 @@ pdf-view --port 4300 --no-open
 
 ## 使用 PM2 后台运行
 
-先进入包含 `package.json` 的项目根目录，安装依赖、构建前端并安装 PM2：
+在项目根目录安装依赖并构建前端；如果尚未安装 PM2，再执行 `npm install -g pm2`：
 
 ```powershell
+Set-Location D:\pdf-local-preview
 npm ci
 npm run build
-npm install -g pm2
 ```
 
-在 Windows 命令提示符（CMD）中启动（将 PDF 目录换成自己的路径）：
+在项目根目录新建或更新 `ecosystem.config.cjs`。本项目的 `package.json` 声明了 `"type": "module"`，因此使用 `module.exports` 的 PM2 配置放在项目内时应使用 `.cjs`，而不是 `.js`。
 
-```bat
-pm2 start .\bin\pdf-view.js --name pdf-local-preview -- --dir "D:\PDF 资料" --no-open
+```javascript
+module.exports = {
+  apps: [{
+    name: "pdf-local-preview",
+    script: "D:/pdf-local-preview/bin/pdf-view.js",
+    cwd: "D:/macbit-store/超级资料",
+    args: ["--no-open"],
+  }],
+}
 ```
 
-在 Windows PowerShell 中，使用 `pm2.cmd` 确保 `--` 后的参数传给本项目：
+按实际情况替换 `script` 和 `cwd`：`script` 用项目入口脚本的绝对路径，`cwd` 指向要浏览的 PDF 目录（未指定 `--dir` 时默认扫描该目录）。`--no-open` 避免后台启动或重启时自动打开浏览器。默认允许局域网访问；如只在本机使用，将 `args` 改为 `["--no-open", "--host", "127.0.0.1"]`。默认从 `41221` 端口开始尝试，实际访问地址以日志为准。
+
+在项目根目录用配置文件启动：
 
 ```powershell
-pm2.cmd start .\bin\pdf-view.js --name pdf-local-preview -- --dir "D:\PDF 资料" --no-open
-```
-
-入口脚本使用相对路径，因此需要从项目根目录运行；从其他目录运行时，请改用脚本的绝对路径。`--dir` 指向要浏览的 PDF 目录，`--no-open` 避免 PM2 启动或重启时自动打开浏览器。默认监听 `0.0.0.0`，只在本机使用时可在命令末尾加上 `--host 127.0.0.1`。默认从 `41221` 端口开始尝试，实际访问地址以日志为准。
-
-```powershell
+pm2 start ecosystem.config.cjs
 pm2 list
 pm2 logs pdf-local-preview
-pm2 restart pdf-local-preview
+```
+
+如果原来用命令行直接启动了同名进程，先执行 `pm2 delete pdf-local-preview`，再用配置文件启动。日常管理命令：
+
+```powershell
+pm2 restart ecosystem.config.cjs  # 按配置文件重启
 pm2 stop pdf-local-preview
 pm2 delete pdf-local-preview
 ```
+
+如果修改了 `script` 或 `cwd`，建议先删除旧进程，再用配置文件启动，确保 PM2 重新解析入口和工作目录。若 `ecosystem.config.js` 统一放在项目外的 CommonJS 目录中，可以保留 `.js` 文件名，启动和重启时传入该配置文件的完整路径。
 
 ## 功能
 
@@ -99,7 +110,8 @@ pm2 delete pdf-local-preview
 - PDF.js 连续滚动阅读与临近页面懒渲染
 - 上一页、下一页、页码跳转、缩放、适合宽度、旋转和下载
 - 桌面端双栏界面和窄屏抽屉式目录
-- 专注模式：按 `Ctrl+Shift+F`（macOS 为 `⌘+Shift+F`）一键隐藏品牌栏、目录、页签和阅读工具栏，只保留 PDF 内容；按 `Esc` 或再次使用快捷键恢复
+- 专注模式：按 `Ctrl+Shift+F`（macOS 为 `⌘+Shift+F`）一键隐藏目录、页签和阅读工具栏，只保留 PDF 内容；按 `Esc` 或再次使用快捷键恢复。
+- 快速切换文档：在专注模式或横屏阅读中，打开两份及以上 PDF 时，左侧自动显示贴边的「切换文档」，无需退出当前模式。只有一份 PDF 时不显示。
 - 失焦锁屏：点击其他软件、桌面，切换标签页或最小化浏览器后立即遮住阅读内容；返回后点击时间恢复，设置密码时需输入密码，刷新页面仍保持锁定
 - 横屏/沉浸式阅读：优先调用浏览器全屏并尝试锁定横屏，不支持时退回网页内最大化显示
 - 重新扫描目录，无需重启服务即可发现新文件
@@ -197,3 +209,14 @@ npm unlink --global pdf-local-preview
 - 暂不支持输入加密 PDF 的密码
 - 当前版本以 Canvas 渲染页面，不提供文字选择、全文搜索或 PDF 原生文字批注功能
 - 浏览器地址栏只有在浏览器允许网页进入原生全屏时才能隐藏；iOS 或嵌入式浏览器会使用网页内的沉浸式降级模式，需要用户手动旋转设备
+
+## 自动化测试
+
+```powershell
+npm test                      # 单元、服务端和 CLI 测试
+npx playwright install chromium
+npm run test:ui               # 构建生产页面，再运行桌面与手机视口的浏览器测试
+npm run test:package          # 检查 npm 发布包包含完整构建产物
+```
+
+也可设置 `$env:PDF_TEST_BROWSER = 'chrome'` 或 `$env:PDF_TEST_BROWSER = 'msedge'`，使用本机已有的浏览器。UI 测试使用自动生成的 PDF 和临时目录，不读取本机 PDF。覆盖目录、页签、收藏、阅读位置、手机抽屉、全屏/专注、锁屏、下载和错误恢复，并检查首屏脚本大小、后台页签请求、千页文档滚动工作量及画布像素上限。浏览器失败截图和追踪文件保存在 `test-results/`。

@@ -1,6 +1,6 @@
 <script setup>
 import { useI18n } from '../i18n.js'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 
 import { getNextMenuItemIndex } from '../tab-context-menu.js'
 
@@ -10,6 +10,7 @@ const props = defineProps({
   tabs: { type: Array, required: true },
   activePath: { type: String, default: '' },
   disabled: { type: Boolean, default: false },
+  edge: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['select', 'close', 'open'])
@@ -17,7 +18,11 @@ const rootElement = ref(null)
 const triggerElement = ref(null)
 const panelElement = ref(null)
 const isOpen = ref(false)
+const panelId = `document-tab-picker-${useId()}`
 const itemElements = new Map()
+const triggerLabel = computed(() => props.edge
+  ? t('Switch document')
+  : t(props.tabs.length === 1 ? 'View {count} open document' : 'View {count} open documents', { count: props.tabs.length }))
 const duplicateNames = computed(() => {
   const counts = new Map()
   for (const tab of props.tabs) counts.set(tab.name, (counts.get(tab.name) || 0) + 1)
@@ -63,7 +68,7 @@ function toggleMenu() {
 }
 
 function selectTab(path) {
-  closeMenu()
+  closeMenu(props.edge)
   emit('select', path)
 }
 
@@ -80,17 +85,22 @@ async function closeTab(path) {
   focusItem(props.tabs[Math.min(index, props.tabs.length - 1)].path)
 }
 
+function handleEscape(event) {
+  if (!isOpen.value) return
+  event.preventDefault()
+  event.stopPropagation()
+  closeMenu(true)
+}
+
 function handleMenuKeydown(event) {
   if (event.key === 'Escape') {
-    event.preventDefault()
-    event.stopPropagation()
-    closeMenu(true)
+    handleEscape(event)
     return
   }
   const row = event.target.closest('.document-tab-picker-row')
   const items = [...panelElement.value.querySelectorAll('.document-tab-picker-item')]
   const currentIndex = items.findIndex((item) => row?.contains(item))
-  if (event.key === 'Delete' && event.target.matches('.document-tab-picker-item')) {
+  if (!props.edge && event.key === 'Delete' && event.target.matches('.document-tab-picker-item')) {
     event.preventDefault()
     void closeTab(props.tabs[currentIndex]?.path)
     return
@@ -105,6 +115,10 @@ function handlePointerDown(event) {
   if (isOpen.value && !rootElement.value?.contains(event.target)) closeMenu()
 }
 
+function handleWindowBlur() {
+  closeMenu()
+}
+
 function handleFocusOut(event) {
   if (event.relatedTarget && !rootElement.value?.contains(event.relatedTarget)) closeMenu()
 }
@@ -115,40 +129,52 @@ watch(() => props.disabled, (disabled) => {
 
 onMounted(() => {
   window.addEventListener('pointerdown', handlePointerDown)
-  window.addEventListener('blur', closeMenu)
+  window.addEventListener('blur', handleWindowBlur)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('pointerdown', handlePointerDown)
-  window.removeEventListener('blur', closeMenu)
+  window.removeEventListener('blur', handleWindowBlur)
 })
 </script>
 
 <template>
-  <div ref="rootElement" class="document-tab-picker" @focusout="handleFocusOut">
+  <div
+    ref="rootElement"
+    class="document-tab-picker"
+    :class="{ 'document-tab-picker--edge': edge }"
+    @focusout="handleFocusOut"
+  >
     <button
       ref="triggerElement"
       class="document-tab-picker-trigger"
       :class="{ 'document-tab-picker-trigger--open': isOpen }"
       type="button"
       :disabled="disabled"
-      :title="t(tabs.length === 1 ? 'View {count} open document' : 'View {count} open documents', { count: tabs.length })"
-      :aria-label="t(tabs.length === 1 ? 'View {count} open document' : 'View {count} open documents', { count: tabs.length })"
+      :title="triggerLabel"
+      :aria-label="triggerLabel"
       aria-haspopup="dialog"
       :aria-expanded="isOpen"
-      aria-controls="document-tab-picker-panel"
+      :aria-controls="panelId"
       @click="toggleMenu"
       @keydown.down.prevent="openMenu()"
       @keydown.up.prevent="openMenu(true)"
-      @keydown.esc.stop.prevent="closeMenu(true)"
+      @keydown.esc="handleEscape"
     >
-      <span>{{ tabs.length }}</span>
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
+      <svg v-if="edge" class="document-tab-picker-stack" viewBox="0 0 20 20" aria-hidden="true">
+        <rect x="3" y="5.5" width="10" height="12" rx="1.5" />
+        <path d="M7 2.5h8.5A1.5 1.5 0 0 1 17 4v10M6 9h4m-4 3h4" />
+      </svg>
+      <span v-if="edge" class="document-tab-picker-edge-label">{{ triggerLabel }}</span>
+      <span v-else aria-hidden="true">{{ tabs.length }}</span>
+      <svg class="document-tab-picker-chevron" viewBox="0 0 16 16" aria-hidden="true">
+        <path :d="edge ? 'm6 4 4 4-4 4' : 'm4 6 4 4 4-4'" />
+      </svg>
     </button>
 
     <div
       v-if="isOpen"
-      id="document-tab-picker-panel"
+      :id="panelId"
       ref="panelElement"
       class="document-tab-picker-panel"
       role="dialog"
@@ -171,16 +197,18 @@ onBeforeUnmount(() => {
             class="document-tab-picker-item"
             type="button"
             :title="tab.path"
-            :aria-current="tab.path === activePath ? 'page' : undefined"
+            :aria-current="tab.path === activePath ? (edge ? 'true' : 'page') : undefined"
             @click="selectTab(tab.path)"
           >
             <svg class="document-tab-picker-check" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8 3 3 6-6" /></svg>
             <span class="document-tab-picker-text">
               <span class="document-tab-picker-name">{{ tab.name }}</span>
+              <span v-if="edge && tab.path === activePath" class="document-tab-picker-current">{{ t('Current document') }}</span>
               <span v-if="duplicateNames.has(tab.name)" class="document-tab-picker-path">{{ parentDirectory(tab.path) }}</span>
             </span>
           </button>
           <button
+            v-if="!edge"
             class="document-tab-picker-close"
             type="button"
             :aria-label="t('Close {name}', { name: tab.name })"

@@ -80,3 +80,10 @@ test('mobile focus mode keeps a safe touch-sized exit control', () => {
     /@media\s*\(max-width:\s*760px\),\s*\(hover:\s*none\)\s*and\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\.app-shell--focus-mode\s+\.focus-mode-exit-button\s*\{[^}]*display:\s*inline-flex/,
   )
 })
+
+test('edge document switcher is narrower on small screens, including touch landscape', () => {
+  assert.match(
+    styles,
+    /@media\s*\(max-width:\s*760px\),\s*\(max-height:\s*480px\)\s*and\s*\(orientation:\s*landscape\)\s*and\s*\(pointer:\s*coarse\)\s*\{\s*\.document-tab-picker--edge\s*\{[^}]*--switcher-width:\s*clamp\(24px,\s*6vw,\s*28px\)/,
+  )
+})

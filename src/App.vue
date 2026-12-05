@@ -9,6 +9,7 @@ import { createBlurLock } from './blur-lock.js'
 import {
   closeDocumentTab,
   closeDocumentTabs,
+  moveDocumentTab,
   openDocumentTab,
   refreshDocumentTabs,
 } from './tabs.js'
@@ -57,7 +58,14 @@ const displayRootName = computed(() => rootName.value || t('Local PDFs'))
 const totalCount = ref(0)
 const workspaceId = ref('')
 const openTabs = ref([])
+// Keep the viewer DOM in a stable order so dragging a tab does not reset its scroll position.
+const readerTabs = computed(() => [...openTabs.value].sort((first, second) => {
+  if (first.path < second.path) return -1
+  if (first.path > second.path) return 1
+  return 0
+}))
 const activeTabPath = ref('')
+const visitedTabPaths = ref(new Set())
 const tabScrollPositions = ref(new Map())
 const tabScrollAnchors = ref(new Map())
 const favoritePaths = ref([])
@@ -70,16 +78,18 @@ const resizingSidebar = ref(false)
 const viewportWidth = ref(0)
 const treeInitialized = ref(false)
 const emptyReaderElement = ref(null)
+const mobileSidebarTrigger = ref(null)
+const mobileSidebarCloseButton = ref(null)
 const readerPanelsElement = ref(null)
 const tabContextMenuElement = ref(null)
 const tabContextMenu = ref(null)
+const draggedTabPath = ref('')
+const tabDropTarget = ref(null)
 const tabButtonElements = new Map()
 const viewerElements = new Map()
 const collapsedDirectoryPaths = ref(new Set())
 const readingMode = ref(false)
-const focusTabSwitchEnabled = ref(false)
 const focusMode = ref(false)
-const settingsOpen = ref(false)
 const configReady = ref(false)
 const configLoading = ref(true)
 const configError = ref('')
@@ -92,7 +102,6 @@ let blurLock = null
 
 let treeRequestGeneration = 0
 let resizePointerMoveHandler = null
-let resizePointerUpHandler = null
 let restoredTabs = null
 let persistTimer = null
 let workspaceStateRestored = false
@@ -100,7 +109,6 @@ let workspaceStateRestored = false
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'pdf-local-preview.sidebar-collapsed'
 const SIDEBAR_WIDTH_STORAGE_KEY = 'pdf-local-preview.sidebar-width'
 const READING_MODE_STORAGE_KEY = 'pdf-local-preview.reading-mode'
-const FOCUS_TAB_SWITCH_STORAGE_KEY = 'pdf-local-preview.focus-tab-switch'
 const FOCUS_MODE_STORAGE_KEY = 'pdf-local-preview.focus-mode'
 
 async function loadLockConfig() {
@@ -118,6 +126,9 @@ async function loadLockConfig() {
     language.value = configuredLanguage
     passwordRequired.value = config.hasLockPassword
     blurLock.configure({ enabled: config.blurLockScreen, workspaceId: config.workspaceId })
+    // Restore the sidebar before revealing the shell, even if the directory scan is slow.
+    workspaceId.value = String(config.workspaceId)
+    restoreSidebarState()
     configReady.value = true
     if (!treeInitialized.value) await loadTree()
   } catch (error) {
@@ -196,10 +207,6 @@ function pdfUrl(file) {
   return `/api/pdf?path=${encodeURIComponent(file.path)}`
 }
 
-function toggleSettings() {
-  settingsOpen.value = !settingsOpen.value
-}
-
 function clearDocumentModesWhenEmpty() {
   if (openTabs.value.length > 0) return
 
@@ -226,12 +233,9 @@ async function loadTree() {
       throw new Error(result.error || t('Unable to load the PDF directory.'))
     }
 
-    if (!workspaceStateRestored && result.workspaceId) {
-      workspaceId.value = String(result.workspaceId)
+    if (!workspaceStateRestored) {
       workspaceStateRestored = true
-      restoreSidebarState()
       restoreReadingMode()
-      restoreFocusTabSwitchPreference()
       restoreFocusMode()
       restoreFavorites()
       restoreTreeExpansionState()
@@ -285,9 +289,69 @@ async function loadTree() {
   }
 }
 
+function getDocumentId(path) {
+  return encodeURIComponent(path)
+}
+
 function setTabButton(path, element) {
   if (element) tabButtonElements.set(path, element)
   else tabButtonElements.delete(path)
+}
+
+function startTabDrag(event, path) {
+  if (!event.dataTransfer || openTabs.value.length < 2) {
+    event.preventDefault()
+    return
+  }
+  event.dataTransfer.effectAllowed = 'move'
+  event.dataTransfer.setData('application/x-pdf-local-preview-tab', '1')
+  closeTabContextMenu()
+  draggedTabPath.value = path
+}
+
+function getTabDropTarget(event) {
+  const tab = event.target.closest('.document-tab')
+  if (!tab) {
+    const lastTab = event.currentTarget.lastElementChild
+    return lastTab ? { path: lastTab.dataset.tabPath, side: 'after' } : null
+  }
+
+  const { left, width } = tab.getBoundingClientRect()
+  return {
+    path: tab.dataset.tabPath,
+    side: event.clientX < left + width / 2 ? 'before' : 'after',
+  }
+}
+
+function handleTabDragOver(event) {
+  if (!draggedTabPath.value) return
+  event.preventDefault()
+  event.dataTransfer.dropEffect = 'move'
+  const target = getTabDropTarget(event)
+  if (target?.path === draggedTabPath.value) {
+    tabDropTarget.value = null
+  } else if (target?.path !== tabDropTarget.value?.path || target?.side !== tabDropTarget.value?.side) {
+    tabDropTarget.value = target
+  }
+}
+
+function handleTabDragLeave(event) {
+  if (!event.currentTarget.contains(event.relatedTarget)) tabDropTarget.value = null
+}
+
+function finishTabDrag() {
+  draggedTabPath.value = ''
+  tabDropTarget.value = null
+}
+
+function handleTabDrop(event) {
+  if (!draggedTabPath.value) return
+  event.preventDefault()
+  const target = getTabDropTarget(event)
+  if (target) {
+    openTabs.value = moveDocumentTab(openTabs.value, draggedTabPath.value, target.path, target.side)
+  }
+  finishTabDrag()
 }
 
 function setViewer(path, instance) {
@@ -304,7 +368,7 @@ async function activateTab(path, focus = false) {
   if (focus) button?.focus()
 }
 
-async function switchFocusTab(path) {
+async function switchReadingTab(path) {
   if (!path || path === activeTabPath.value) return
 
   const shouldRestoreLandscape = readingMode.value
@@ -321,9 +385,10 @@ async function switchFocusTab(path) {
 }
 
 async function selectFile(file) {
+  const fromMobileSidebar = sidebarOpen.value
   openTabs.value = openDocumentTab(openTabs.value, file)
   sidebarOpen.value = false
-  await activateTab(file.path)
+  await activateTab(file.path, fromMobileSidebar)
 }
 
 function isFavorite(path) {
@@ -457,9 +522,6 @@ function handleGlobalPointerDown(event) {
   if (tabContextMenu.value && !tabContextMenuElement.value?.contains(event.target)) {
     closeTabContextMenu()
   }
-  if (settingsOpen.value && !event.target?.closest?.('.app-settings')) {
-    settingsOpen.value = false
-  }
 }
 
 function setAllExpanded(expanded) {
@@ -494,9 +556,10 @@ function stopSidebarResize() {
   document.body.style.cursor = ''
   document.body.style.userSelect = ''
   if (resizePointerMoveHandler) window.removeEventListener('pointermove', resizePointerMoveHandler)
-  if (resizePointerUpHandler) window.removeEventListener('pointerup', resizePointerUpHandler)
+  window.removeEventListener('pointerup', stopSidebarResize)
+  window.removeEventListener('pointercancel', stopSidebarResize)
+  window.removeEventListener('blur', stopSidebarResize)
   resizePointerMoveHandler = null
-  resizePointerUpHandler = null
   persistSidebarState()
 }
 
@@ -511,9 +574,10 @@ function startSidebarResize(event) {
     moveEvent.preventDefault()
     setSidebarWidth(moveEvent.clientX)
   }
-  resizePointerUpHandler = stopSidebarResize
   window.addEventListener('pointermove', resizePointerMoveHandler)
-  window.addEventListener('pointerup', resizePointerUpHandler, { once: true })
+  window.addEventListener('pointerup', stopSidebarResize)
+  window.addEventListener('pointercancel', stopSidebarResize)
+  window.addEventListener('blur', stopSidebarResize)
 }
 
 function handleSidebarResizeKeydown(event) {
@@ -534,6 +598,17 @@ function handleSidebarResizeKeydown(event) {
   }
 
   persistSidebarState()
+}
+
+async function openMobileSidebar() {
+  sidebarOpen.value = true
+  await nextTick()
+  mobileSidebarCloseButton.value?.focus({ preventScroll: true })
+}
+
+function closeMobileSidebar() {
+  sidebarOpen.value = false
+  mobileSidebarTrigger.value?.focus({ preventScroll: true })
 }
 
 function toggleSidebarCollapsed() {
@@ -579,17 +654,6 @@ function persistReadingMode() {
   writeWorkspaceStorage(READING_MODE_STORAGE_KEY, String(readingMode.value))
 }
 
-function restoreFocusTabSwitchPreference() {
-  focusTabSwitchEnabled.value = readWorkspaceStorage(FOCUS_TAB_SWITCH_STORAGE_KEY) === 'true'
-}
-
-function persistFocusTabSwitchPreference() {
-  writeWorkspaceStorage(
-    FOCUS_TAB_SWITCH_STORAGE_KEY,
-    String(focusTabSwitchEnabled.value),
-  )
-}
-
 function restoreFocusMode() {
   focusMode.value = readWorkspaceStorage(FOCUS_MODE_STORAGE_KEY) === 'true'
 }
@@ -605,9 +669,9 @@ function handleGlobalKeydown(event) {
     closeTabContextMenu(true)
     return
   }
-  if (event.key === 'Escape' && settingsOpen.value) {
+  if (event.key === 'Escape' && sidebarOpen.value) {
     event.preventDefault()
-    settingsOpen.value = false
+    closeMobileSidebar()
     return
   }
   const targetTagName = String(event.target?.tagName || '').toUpperCase()
@@ -639,7 +703,9 @@ function restoreSidebarState() {
 function handleViewportResize() {
   closeTabContextMenu()
   viewportWidth.value = window.innerWidth
-  if (!isMobileViewport()) setSidebarWidth(sidebarWidth.value)
+  if (isMobileViewport()) return
+  sidebarOpen.value = false
+  setSidebarWidth(sidebarWidth.value)
 }
 
 function handleTabKeydown(event, index, path) {
@@ -705,7 +771,8 @@ function captureActiveScrollPosition() {
 }
 
 function persistTabs() {
-  if (!workspaceId.value) return
+  // A refresh during the initial scan must not overwrite the saved tabs with an empty list.
+  if (!treeInitialized.value) return
 
   captureActiveScrollPosition()
   writeWorkspaceStorage(
@@ -773,16 +840,21 @@ watch(language, (value) => {
 watch(screenBlocked, (blocked) => {
   if (!blocked) return
   closeTabContextMenu()
-  settingsOpen.value = false
   sidebarOpen.value = false
   stopSidebarResize()
   unlockError.value = ''
 })
 watch(readingMode, persistReadingMode)
-watch(focusTabSwitchEnabled, persistFocusTabSwitchPreference)
 watch(focusMode, persistFocusMode)
 watch(favoritePaths, persistFavorites, { deep: true })
 watch(collapsedDirectoryPaths, persistTreeExpansionState)
+// Restore tab labels immediately, but don't start PDF workers for background tabs
+// until they have been visited in this session. Keep visited viewers mounted.
+watch([openTabs, activeTabPath], ([tabs, activePath]) => {
+  visitedTabPaths.value = new Set(tabs.filter(({ path }) => (
+    path === activePath || visitedTabPaths.value.has(path)
+  )).map(({ path }) => path))
+})
 watch([openTabs, activeTabPath, tabScrollPositions, tabScrollAnchors], schedulePersistTabs, { deep: true })
 
 onMounted(() => {
@@ -816,6 +888,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div
+    v-show="configReady"
     class="app-shell"
     :inert="screenBlocked"
     :aria-hidden="screenBlocked ? 'true' : undefined"
@@ -825,58 +898,6 @@ onBeforeUnmount(() => {
       'app-shell--focus-mode': focusMode,
     }"
   >
-    <header class="app-header">
-      <button
-        class="icon-button mobile-menu-button"
-        type="button"
-        :aria-label="t('Open file browser')"
-        :aria-expanded="sidebarOpen"
-        aria-controls="pdf-sidebar"
-        @click="sidebarOpen = true"
-      >
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" /></svg>
-      </button>
-
-      <div class="brand-mark" aria-hidden="true">P</div>
-      <div class="brand-copy">
-        <span class="brand-name">PDF LOCAL</span>
-        <span class="brand-subtitle">{{ t("Offline document reader") }}</span>
-      </div>
-
-      <div class="header-directory" :title="displayRootName">
-        <span class="header-directory-label">{{ t("Current directory") }}</span>
-        <strong>{{ displayRootName }}</strong>
-      </div>
-
-      <div class="app-settings">
-        <button
-          class="icon-button app-settings-button"
-          type="button"
-          :aria-expanded="settingsOpen"
-          aria-controls="pdf-reader-settings"
-          :title="t('Reader settings')"
-          :aria-label="t('Open reader settings')"
-          @click="toggleSettings"
-        >
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 7.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6ZM10 3v1.4M10 15.6V17M17 10h-1.4M4.4 10H3M14.95 5.05l-.98.98M6.03 13.97l-.98.98M14.95 14.95l-.98-.98M6.03 6.03l-.98-.98" /></svg>
-        </button>
-        <div v-if="settingsOpen" id="pdf-reader-settings" class="app-settings-panel" role="dialog" :aria-label="t('Reader settings')">
-          <div class="app-settings-heading">
-            <strong>{{ t("Reader settings") }}</strong>
-            <span>{{ t("Saved in this browser") }}</span>
-          </div>
-          <label class="settings-switch-row">
-            <span>
-              <strong>{{ t("Quick tab switching in focus mode") }}</strong>
-              <small>{{ t("Show numbered tab buttons on the left in focus mode.") }}</small>
-            </span>
-            <input v-model="focusTabSwitchEnabled" type="checkbox" />
-            <span class="settings-switch" aria-hidden="true" />
-          </label>
-        </div>
-      </div>
-    </header>
-
     <div
       class="workspace"
       :class="{
@@ -890,7 +911,7 @@ onBeforeUnmount(() => {
         class="sidebar-scrim"
         type="button"
         :aria-label="t('Close file browser')"
-        @click="sidebarOpen = false"
+        @click="closeMobileSidebar"
       />
 
       <aside
@@ -945,11 +966,12 @@ onBeforeUnmount(() => {
               <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4v12m9-10-4 4 4 4" /></svg>
             </button>
             <button
+              ref="mobileSidebarCloseButton"
               class="sidebar-tool-button sidebar-close-button"
               type="button"
               :title="t('Close file browser')"
               :aria-label="t('Close file browser')"
-              @click="sidebarOpen = false"
+              @click="closeMobileSidebar"
             >
               <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15" /></svg>
             </button>
@@ -1031,8 +1053,13 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="sidebar-footer">
-          <span class="status-dot" />
-          <span>{{ t("Server running") }}</span>
+          <span class="sidebar-footer-directory" :title="t('Current directory: {name}', { name: displayRootName })">
+            {{ displayRootName }}
+          </span>
+          <span class="sidebar-footer-status">
+            <span class="status-dot" aria-hidden="true" />
+            {{ t("Server running") }}
+          </span>
         </div>
       </aside>
 
@@ -1066,27 +1093,55 @@ onBeforeUnmount(() => {
         </button>
         <section v-if="openTabs.length" class="reader-workspace" :aria-label="t('Open PDF documents')">
           <nav class="document-tabs" :aria-label="t('Document tabs')">
-            <div class="document-tab-list" role="tablist" :aria-label="t('Open PDFs')">
+            <button
+              ref="mobileSidebarTrigger"
+              class="icon-button mobile-menu-button"
+              type="button"
+              :title="t('Open file browser')"
+              :aria-label="t('Open file browser')"
+              :aria-expanded="sidebarOpen"
+              aria-controls="pdf-sidebar"
+              @click="openMobileSidebar"
+            >
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" /></svg>
+            </button>
+            <div
+              class="document-tab-list"
+              role="tablist"
+              :aria-label="t('Open PDFs')"
+              @dragover="handleTabDragOver"
+              @dragleave="handleTabDragLeave"
+              @drop="handleTabDrop"
+            >
               <div
                 v-for="(tab, index) in openTabs"
                 :key="tab.path"
                 class="document-tab"
-                :class="{ 'document-tab--active': tab.path === activeTabPath }"
+                :class="{
+                  'document-tab--active': tab.path === activeTabPath,
+                  'document-tab--dragging': tab.path === draggedTabPath,
+                  'document-tab--drop-before': tab.path === tabDropTarget?.path && tabDropTarget.side === 'before',
+                  'document-tab--drop-after': tab.path === tabDropTarget?.path && tabDropTarget.side === 'after',
+                }"
+                :data-tab-path="tab.path"
                 @contextmenu="openTabContextMenu($event, tab.path)"
               >
                 <button
-                  :id="`document-tab-${index}`"
+                  :id="`document-tab-${getDocumentId(tab.path)}`"
                   class="document-tab-main"
                   type="button"
                   role="tab"
                   aria-haspopup="menu"
                   :aria-selected="tab.path === activeTabPath"
-                  :aria-controls="`document-panel-${index}`"
+                  :aria-controls="`document-panel-${getDocumentId(tab.path)}`"
                   :tabindex="tab.path === activeTabPath ? 0 : -1"
                   :title="tab.path"
+                  :draggable="openTabs.length > 1"
                   :ref="(element) => setTabButton(tab.path, element)"
                   @click="activateTab(tab.path)"
                   @keydown="handleTabKeydown($event, index, tab.path)"
+                  @dragstart="startTabDrag($event, tab.path)"
+                  @dragend="finishTabDrag"
                 >
                   <span class="document-tab-badge" aria-hidden="true">PDF</span>
                   <span class="document-tab-name">{{ tab.name }}</span>
@@ -1145,34 +1200,38 @@ onBeforeUnmount(() => {
 
           <div ref="readerPanelsElement" class="reader-panels">
             <div
-              v-for="(tab, index) in openTabs"
+              v-for="tab in readerTabs"
               v-show="tab.path === activeTabPath"
-              :id="`document-panel-${index}`"
+              :id="`document-panel-${getDocumentId(tab.path)}`"
               :key="tab.path"
               class="reader-panel"
               role="tabpanel"
-              :aria-labelledby="`document-tab-${index}`"
+              :aria-labelledby="`document-tab-${getDocumentId(tab.path)}`"
             >
               <PdfViewer
+                v-if="visitedTabPaths.has(tab.path)"
                 :ref="(instance) => setViewer(tab.path, instance)"
                 :src="pdfUrl(tab)"
                 :file-name="tab.name"
                 :fullscreen-target="readerPanelsElement"
                 :active="tab.path === activeTabPath"
                 :reading-mode="readingMode"
-                :focus-tab-switch-enabled="focusTabSwitchEnabled"
-                :tab-items="openTabs"
-                :active-tab-path="activeTabPath"
                 :focus-mode="focusMode"
                 :suppress-resize-render="resizingSidebar"
                 :initial-scroll-top="tabScrollPositions.get(tab.path) || 0"
                 :initial-scroll-anchor="tabScrollAnchors.get(tab.path) || null"
                 @toggle-reading-mode="toggleReadingMode"
-                @switch-tab="switchFocusTab"
                 @toggle-focus-mode="toggleFocusMode"
                 @scroll-change="handleTabScroll(tab.path, $event)"
               />
             </div>
+            <DocumentTabPicker
+              v-if="(focusMode || readingMode) && openTabs.length > 1"
+              edge
+              :tabs="openTabs"
+              :active-path="activeTabPath"
+              @select="switchReadingTab"
+            />
           </div>
         </section>
 
@@ -1181,6 +1240,16 @@ onBeforeUnmount(() => {
           <span class="section-kicker">{{ t("LOCAL READER") }}</span>
           <h2>{{ t("Ready for a document") }}</h2>
           <p>{{ t("Select a PDF from the sidebar to start reading.") }}</p>
+          <button
+            ref="mobileSidebarTrigger"
+            class="text-button mobile-directory-button"
+            type="button"
+            :aria-expanded="sidebarOpen"
+            aria-controls="pdf-sidebar"
+            @click="openMobileSidebar"
+          >
+            {{ t("Open file browser") }}
+          </button>
         </div>
       </main>
     </div>
