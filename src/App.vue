@@ -921,7 +921,10 @@ onBeforeUnmount(() => {
         :class="{ 'sidebar--open': sidebarOpen, 'sidebar--collapsed': sidebarCollapsed }"
       >
         <div class="sidebar-toolbar">
-          <span class="sidebar-toolbar-label" :title="sidebarToolbarLabel">{{ sidebarToolbarLabel }}</span>
+          <div class="sidebar-toolbar-summary">
+            <span class="sidebar-toolbar-title">{{ t('Files') }}</span>
+            <span class="sidebar-toolbar-label" :title="sidebarToolbarLabel">{{ sidebarToolbarLabel }}</span>
+          </div>
           <div class="sidebar-toolbar-actions">
             <div class="sidebar-expansion-actions" role="group" :aria-label="t('Expand or collapse navigation')">
               <button
@@ -932,8 +935,8 @@ onBeforeUnmount(() => {
                 :aria-label="t('Collapse all')"
                 @click="setAllExpanded(false)"
               >
-                <svg viewBox="0 0 16 16" aria-hidden="true">
-                  <path d="m4 6 4-4 4 4M4 11l4-4 4 4M4 14h8" />
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="m6 4 4 4 4-4M6 16l4-4 4 4" />
                 </svg>
               </button>
               <button
@@ -944,14 +947,14 @@ onBeforeUnmount(() => {
                 :aria-label="t('Expand all')"
                 @click="setAllExpanded(true)"
               >
-                <svg viewBox="0 0 16 16" aria-hidden="true">
-                  <path d="M4 2h8M4 5l4 4 4-4M4 10l4 4 4-4" />
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="m6 8 4-4 4 4m-8 4 4 4 4-4" />
                 </svg>
               </button>
             </div>
             <button class="sidebar-tool-button" type="button" :title="t('Rescan directory')" :aria-label="t('Rescan directory')" @click="loadTree">
               <svg :class="{ spinning: loading }" viewBox="0 0 20 20" aria-hidden="true">
-                <path d="M16 7a6.5 6.5 0 1 0 .2 5.5M16 3v4h-4" />
+                <path d="M16 8a6 6 0 1 0 0 4m0-8v4h-4" />
               </svg>
             </button>
             <button
@@ -963,7 +966,10 @@ onBeforeUnmount(() => {
               aria-controls="pdf-sidebar"
               @click="toggleSidebarCollapsed"
             >
-              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4v12m9-10-4 4 4 4" /></svg>
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <rect x="3" y="4" width="14" height="12" rx="2" />
+                <path d="M7 4v12m6.5-8.5L11 10l2.5 2.5" />
+              </svg>
             </button>
             <button
               ref="mobileSidebarCloseButton"

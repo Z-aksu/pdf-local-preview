@@ -8,5 +8,5 @@ export function isFocusModeShortcut(event) {
 
 export function resolveDocumentTitle(fileName, focusMode, language = DEFAULT_LANGUAGE) {
   if (focusMode) return translate(language, 'Offline document reader')
-  return fileName ? `${fileName} · PDF Local Preview` : 'PDF Local Preview'
+  return fileName ? `${fileName} · PDF Open` : 'PDF Open'
 }

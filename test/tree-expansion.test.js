@@ -172,7 +172,7 @@ test('pdf viewer exposes the mobile landscape reading control', async () => {
 
 test('the edge picker appears for multiple tabs in either reading mode and preserves landscape when switching', async () => {
   const appSource = await readFile(new URL('../src/App.vue', import.meta.url), 'utf8')
-  const viewerSource = await readFile(new URL('../src/components/PdfViewer.vue', import.meta.url), 'utf8')
+  const viewerSource = (await readFile(new URL('../src/components/PdfViewer.vue', import.meta.url), 'utf8')).replaceAll('\r\n', '\n')
 
   assert.match(appSource, /const shouldRestoreLandscape = readingMode\.value/)
   assert.match(appSource, /nextViewer\?\.restoreLandscapeReading\?\./)
@@ -188,7 +188,7 @@ test('the edge picker appears for multiple tabs in either reading mode and prese
 })
 
 test('landscape entry reuses one transition when the click and reading-mode watcher overlap', async () => {
-  const viewerSource = await readFile(new URL('../src/components/PdfViewer.vue', import.meta.url), 'utf8')
+  const viewerSource = (await readFile(new URL('../src/components/PdfViewer.vue', import.meta.url), 'utf8')).replaceAll('\r\n', '\n')
 
   assert.match(viewerSource, /let landscapeEnterPromise = null/)
   assert.match(viewerSource, /if \(landscapeEnterPromise\) return landscapeEnterPromise/)
@@ -197,7 +197,7 @@ test('landscape entry reuses one transition when the click and reading-mode watc
 })
 
 test('tab-switch fullscreen preservation only tracks a pending landscape transition', async () => {
-  const viewerSource = await readFile(new URL('../src/components/PdfViewer.vue', import.meta.url), 'utf8')
+  const viewerSource = (await readFile(new URL('../src/components/PdfViewer.vue', import.meta.url), 'utf8')).replaceAll('\r\n', '\n')
 
   assert.match(viewerSource, /const hadPendingLandscapeRequest = Boolean\(landscapeEnterPromise\)/)
   assert.match(viewerSource, /if \(preserveFullscreen && hadPendingLandscapeRequest\) \{\n    preservedFullscreenAttempts\.add\(cancelledAttempt\)/)

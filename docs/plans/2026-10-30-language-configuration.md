@@ -14,7 +14,7 @@
 
 - Extend `server/config.js` to migrate missing `language` to `en`, accept exactly `en` and `zh`, and preserve all existing settings.
 - Invalid values must produce a console diagnostic listing both supported values; default behavior is to stop startup without overwriting the file.
-- Print selected and supported languages at startup in `bin/pdf-view.js`.
+- Print selected and supported languages at startup in `bin/pdf-open.js`.
 - Verify default creation, migration, both supported values, invalid types and codes, unchanged complete configuration, and CLI diagnostics.
 
 ### 2. Shared localization and API

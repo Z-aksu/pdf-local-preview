@@ -8,7 +8,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-const cliPath = fileURLToPath(new URL('../bin/pdf-view.js', import.meta.url))
+const cliPath = fileURLToPath(new URL('../bin/pdf-open.js', import.meta.url))
 
 async function createFixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'pdf-view-cli-'))

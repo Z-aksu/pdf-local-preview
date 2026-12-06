@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile, realpath } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -7,7 +7,7 @@ import test from 'node:test'
 import { buildPdfTree, resolvePdfPath } from '../server/files.js'
 
 async function createFixture(t) {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'pdf-view-files-'))
+  const root = await mkdtemp(path.join(await realpath(os.tmpdir()), 'pdf-view-files-'))
   t.after(() => rm(root, { recursive: true, force: true }))
 
   await mkdir(path.join(root, '课程', '第二章'), { recursive: true })
@@ -72,7 +72,7 @@ test('resolvePdfPath rejects traversal and non-PDF files', async (t) => {
 
 test('resolvePdfPath rejects a symbolic link that escapes the root', async (t) => {
   const root = await createFixture(t)
-  const outside = await mkdtemp(path.join(os.tmpdir(), 'pdf-view-outside-'))
+  const outside = await mkdtemp(path.join(await realpath(os.tmpdir()), 'pdf-view-outside-'))
   t.after(() => rm(outside, { recursive: true, force: true }))
   const outsidePdf = path.join(outside, 'outside.pdf')
   await writeFile(outsidePdf, '%PDF-outside')

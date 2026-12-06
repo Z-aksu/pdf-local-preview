@@ -1,15 +1,21 @@
-# PDF Local Preview
+# PDF Open
 
-一个本地 PDF 阅读命令行工具。在任意目录执行 `pdf-view`，它会递归查找该目录及子目录中的 PDF，启动支持局域网访问的 Express 服务，并在 Vue + PDF.js 阅读界面中打开这些文件。
+一个本地 PDF 阅读命令行工具。在任意目录执行 `pdf-open`，它会递归查找该目录及子目录中的 PDF，启动支持局域网访问的 Express 服务，并在 Vue + PDF.js 阅读界面中打开这些文件。
 
 ## 环境要求
 
 - Node.js 18 或更高版本
 - npm
 
-## 本地安装
+## 安装
 
-在项目目录中执行：
+从 npm 全局安装：
+
+```powershell
+npm install -g '@aksu/pdf-open'
+```
+
+如果从源码试用，可改为在项目目录中执行：
 
 ```powershell
 npm install
@@ -21,15 +27,15 @@ npm link
 
 ```powershell
 cd D:\path\to\pdf-folder
-pdf-view
+pdf-open
 ```
 
-浏览器会自动打开本机的 `http://127.0.0.1:41221`，终端同时会打印 `LAN access: http://192.168.1.20:41221` 这类局域网访问地址。如果该端口已被占用，会依次尝试 `3211`、`3212` 等后续端口。在终端按 `Ctrl+C` 停止服务。
+浏览器会自动打开本机的 `http://127.0.0.1:41221`，终端同时会打印 `LAN access: http://192.168.1.20:41221` 这类局域网访问地址。如果该端口已被占用，会依次尝试 `41222`、`41223` 等后续端口。在终端按 `Ctrl+C` 停止服务。
 
 ## 命令选项
 
 ```text
-pdf-view [选项]
+pdf-open [选项]
 
 -d, --dir <目录>   指定 PDF 所在目录，默认使用执行命令时的当前目录
 -p, --port <端口>  指定监听端口，占用时提示并退出；不指定时默认 41221，占用时自动递增
@@ -43,9 +49,9 @@ pdf-view [选项]
 例如：
 
 ```powershell
-pdf-view --dir "D:\PDF 资料" --port 4300
-pdf-view -d .\documents -p 4300 --no-open
-pdf-view --port 4300 --no-open
+pdf-open --dir "D:\PDF 资料" --port 4300
+pdf-open -d .\documents -p 4300 --no-open
+pdf-open --port 4300 --no-open
 ```
 
 `--dir` / `-d` 支持绝对路径和相对于执行命令时当前目录的相对路径，也支持 `--dir=路径`。路径包含空格时请使用引号。目录不存在或路径不是文件夹时，会在控制台提示并退出。
@@ -57,7 +63,6 @@ pdf-view --port 4300 --no-open
 在项目根目录安装依赖并构建前端；如果尚未安装 PM2，再执行 `npm install -g pm2`：
 
 ```powershell
-Set-Location D:\pdf-local-preview
 npm ci
 npm run build
 ```
@@ -65,32 +70,34 @@ npm run build
 在项目根目录新建或更新 `ecosystem.config.cjs`。本项目的 `package.json` 声明了 `"type": "module"`，因此使用 `module.exports` 的 PM2 配置放在项目内时应使用 `.cjs`，而不是 `.js`。
 
 ```javascript
+const path = require("node:path")
+
 module.exports = {
   apps: [{
-    name: "pdf-local-preview",
-    script: "D:/pdf-local-preview/bin/pdf-view.js",
+    name: "pdf-open",
+    script: path.join(__dirname, "bin/pdf-open.js"),
     cwd: "D:/macbit-store/超级资料",
     args: ["--no-open"],
   }],
 }
 ```
 
-按实际情况替换 `script` 和 `cwd`：`script` 用项目入口脚本的绝对路径，`cwd` 指向要浏览的 PDF 目录（未指定 `--dir` 时默认扫描该目录）。`--no-open` 避免后台启动或重启时自动打开浏览器。默认允许局域网访问；如只在本机使用，将 `args` 改为 `["--no-open", "--host", "127.0.0.1"]`。默认从 `41221` 端口开始尝试，实际访问地址以日志为准。
+`script` 根据配置文件所在目录定位 CLI。启动前将 `cwd` 改为要浏览的 PDF 目录（未指定 `--dir` 时默认扫描该目录）。`--no-open` 避免后台启动或重启时自动打开浏览器。默认允许局域网访问；如只在本机使用，将 `args` 改为 `["--no-open", "--host", "127.0.0.1"]`。默认从 `41221` 端口开始尝试，实际访问地址以日志为准。
 
-在项目根目录用配置文件启动：
+如果 PM2 仍在管理改名前的进程，先执行 `pm2 delete pdf-local-preview`，再从新项目根目录按配置启动：
 
 ```powershell
 pm2 start ecosystem.config.cjs
 pm2 list
-pm2 logs pdf-local-preview
+pm2 logs pdf-open
 ```
 
-如果原来用命令行直接启动了同名进程，先执行 `pm2 delete pdf-local-preview`，再用配置文件启动。日常管理命令：
+日常管理命令：
 
 ```powershell
 pm2 restart ecosystem.config.cjs  # 按配置文件重启
-pm2 stop pdf-local-preview
-pm2 delete pdf-local-preview
+pm2 stop pdf-open
+pm2 delete pdf-open
 ```
 
 如果修改了 `script` 或 `cwd`，建议先删除旧进程，再用配置文件启动，确保 PM2 重新解析入口和工作目录。若 `ecosystem.config.js` 统一放在项目外的 CommonJS 目录中，可以保留 `.js` 文件名，启动和重启时传入该配置文件的完整路径。
@@ -201,7 +208,7 @@ npm pack --dry-run
 ## 卸载全局链接
 
 ```powershell
-npm unlink --global pdf-local-preview
+npm uninstall -g '@aksu/pdf-open'
 ```
 
 ## 已知限制
@@ -220,3 +227,14 @@ npm run test:package          # 检查 npm 发布包包含完整构建产物
 ```
 
 也可设置 `$env:PDF_TEST_BROWSER = 'chrome'` 或 `$env:PDF_TEST_BROWSER = 'msedge'`，使用本机已有的浏览器。UI 测试使用自动生成的 PDF 和临时目录，不读取本机 PDF。覆盖目录、页签、收藏、阅读位置、手机抽屉、全屏/专注、锁屏、下载和错误恢复，并检查首屏脚本大小、后台页签请求、千页文档滚动工作量及画布像素上限。浏览器失败截图和追踪文件保存在 `test-results/`。
+
+## 发布到 npm
+
+确认登录的 npm 账户拥有 `@aksu` 发布权限，然后在源码仓库根目录运行：
+
+```sh
+npm pack --dry-run
+npm publish --access public
+```
+
+打包会先构建前端；发布配置指向 npm 官方 registry。

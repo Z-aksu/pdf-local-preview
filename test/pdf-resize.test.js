@@ -4,7 +4,7 @@ import test from 'node:test'
 import { calculateCanvasPixelRatio, calculateFittedPageWidth } from '../src/pdf-layout.js'
 
 const appSource = await readFile(new URL('../src/App.vue', import.meta.url), 'utf8')
-const viewerSource = await readFile(new URL('../src/components/PdfViewer.vue', import.meta.url), 'utf8')
+const viewerSource = (await readFile(new URL('../src/components/PdfViewer.vue', import.meta.url), 'utf8')).replaceAll('\r\n', '\n')
 
 test('fit width budgets for both page borders and the responsive side padding', () => {
   assert.equal(calculateFittedPageWidth(815, 36, 1), 741)

@@ -21,10 +21,10 @@ const packageRoot = fileURLToPath(new URL('..', import.meta.url))
 const staticDir = path.join(packageRoot, 'dist')
 
 const HELP_TEXT = `
-PDF Local Preview
+PDF Open
 
 用法：
-  pdf-view [选项]
+  pdf-open [选项]
 
 选项：
   -d, --dir <目录>   指定 PDF 所在目录，默认使用执行命令时的当前目录
@@ -39,9 +39,9 @@ PDF Local Preview
 路径包含空格时请使用引号。端口范围为 0 到 65535，0 表示由系统分配可用端口。
 
 示例：
-  pdf-view
-  pdf-view --dir "D:\\PDF 资料" --port 4300
-  pdf-view -d ./documents -p 4300 --no-open
+  pdf-open
+  pdf-open --dir "D:\\PDF 资料" --port 4300
+  pdf-open -d ./documents -p 4300 --no-open
 `.trim()
 
 function browserHost(host) {
@@ -121,7 +121,7 @@ export async function main(args = process.argv.slice(2)) {
   })
   const url = `http://${browserHost(options.host)}:${port}`
 
-  console.log('PDF Local Preview 已启动')
+  console.log('PDF Open 已启动')
   console.log(`目录：${rootDir}`)
   console.log(`配置：${path.join(rootDir, '.pdf', 'config.json')}`)
   console.log(`Language / 语言：${config.language} | Supported languages / 可选语言：${LANGUAGE_HELP}`)

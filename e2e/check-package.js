@@ -16,7 +16,7 @@ function checkFiles(directory) {
 }
 
 assert(packagedFiles.has('dist/index.html'), 'The installed CLI needs dist/index.html to start')
-assert(packagedFiles.has('bin/pdf-view.js'))
+assert(packagedFiles.has('bin/pdf-open.js'))
 checkFiles('dist')
 assert(![...packagedFiles].some((path) => /^(e2e|test|test-results|tmp)\//.test(path)))
 console.log(`npm package verified (${packagedFiles.size} files).`)

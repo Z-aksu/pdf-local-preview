@@ -20,6 +20,7 @@ export const CHINESE_MESSAGES = Object.freeze({
   "Current document": "当前文档",
   "Close file browser": "关闭文件目录",
   "File browser": "文件目录",
+  "Files": "文件目录",
   "Collapse file browser": "收起文件目录",
   "Rescan directory": "重新扫描目录",
   "{count} PDF": "{count} 份 PDF",

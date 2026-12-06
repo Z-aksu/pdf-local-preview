@@ -1,11 +1,11 @@
 {
-  "name": "pdf-local-preview",
+  "name": "@aksu/pdf-open",
   "version": "1.0.0",
   "description": "Browse and preview PDFs below the current directory with a local Vue and PDF.js reader.",
   "license": "MIT",
   "type": "module",
   "bin": {
-    "pdf-view": "./bin/pdf-view.js"
+    "pdf-open": "./bin/pdf-open.js"
   },
   "engines": {
     "node": ">=18"
@@ -15,8 +15,8 @@
     "dev:lan": "vite --host 0.0.0.0",
     "build": "vite build",
     "test": "node --test",
-    "start": "node ./bin/pdf-view.js",
-    "start:lan": "node ./bin/pdf-view.js --lan",
+    "start": "node ./bin/pdf-open.js",
+    "start:lan": "node ./bin/pdf-open.js --lan",
     "prepack": "npm run build",
     "test:ui": "npm run build && playwright test",
     "test:package": "npm run build && node e2e/check-package.js"
@@ -31,5 +31,16 @@
     "pdfjs-dist": "^4.10.38",
     "vite": "^6.1.0",
     "vue": "^3.5.13"
-  }
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "files": [
+    "bin/",
+    "server/",
+    "shared/",
+    "dist/",
+    "README.md"
+  ]
 }

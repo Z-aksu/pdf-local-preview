@@ -1,14 +1,14 @@
-# PDF Local Preview Design
+# PDF Open Design
 
 ## Goal
 
-Build a globally linkable `pdf-view` command that serves the PDF files below the current working directory and opens a Vue-based local reader in the browser.
+Build a globally linkable `pdf-open` command that serves the PDF files below the current working directory and opens a Vue-based local reader in the browser.
 
 ## Architecture
 
 The npm package contains three layers. A small Node.js CLI parses command-line options, captures `process.cwd()`, starts an Express server, and optionally opens the default browser. Express exposes a JSON directory-tree API and a guarded PDF streaming endpoint, then serves the prebuilt Vue application. Vue renders a recursive navigation tree on the left and an embedded PDF.js reader on the right.
 
-The package publishes its built `dist` directory. `npm link` creates the `pdf-view` executable from the package `bin` entry, so running the command from any directory uses that directory as the browsing root rather than the package installation directory.
+The package publishes its built `dist` directory. `npm link` creates the `pdf-open` executable from the package `bin` entry, so running the command from any directory uses that directory as the browsing root rather than the package installation directory.
 
 ## File discovery and safety
 
@@ -24,4 +24,4 @@ A sticky toolbar provides previous/next page, current-page status, zoom, fit-wid
 
 ## Verification
 
-Node tests cover recursive discovery, sorting and filtering, path containment, API responses, and PDF streaming. The Vue production build verifies dependency and worker bundling. Final verification links the package, launches `pdf-view` in a temporary nested PDF fixture, calls the APIs, and opens the built UI in a real browser for visual and interaction checks.
+Node tests cover recursive discovery, sorting and filtering, path containment, API responses, and PDF streaming. The Vue production build verifies dependency and worker bundling. Final verification links the package, launches `pdf-open` in a temporary nested PDF fixture, calls the APIs, and opens the built UI in a real browser for visual and interaction checks.
